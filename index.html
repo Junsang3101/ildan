@@ -1,14 +1,64 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ildan</title>
-    <script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=2a41ea1311e3d6062125925b35cc2051"></script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>Fruti Earth</title>
+
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <header>
+    <h1>Fruti Earth</h1>
+
+    <nav>
+      <a href="#">홈</a>
+      <a href="#">소개</a>
+      <a href="#">문의</a>
+    </nav>
+  </header>
+
+
+  <main>
+
+    <h2>Hello, how are you?</h2>
+
+    <p>Join us!</p>
+
+    <button id="helloButton">
+      클릭하세요
+    </button>
+
+
+    <h2>카카오 지도</h2>
+
+    <button id="mapButton">
+      🗺️ 지도 열기
+    </button>
+
+
+    <div id="mapContainer">
+
+      <div id="map"></div>
+
+    </div>
+
+  </main>
+
+
+  <!-- ⭐ 카카오 지도 SDK 먼저 -->
+  <script
+    type="text/javascript"
+    src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=8b02395269e604fcf3666376989fa078">
+  </script>
+
+
+  <!-- ⭐ 그 다음 script.js -->
+  <script src="script.js"></script>
+
+</body>
 </html>
