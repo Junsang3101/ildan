@@ -1,13 +1,13 @@
-package com.github.junsang3101.ildan;
+package com.example.mapserver;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class IldanApplication {
+public class MapserverApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(IldanApplication.class, args);
+		SpringApplication.run(MapserverApplication.class, args);
 	}
 
 }

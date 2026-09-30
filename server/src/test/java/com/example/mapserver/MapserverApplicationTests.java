@@ -1,10 +1,10 @@
-package com.github.junsang3101.ildan;
+package com.example.mapserver;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class IldanApplicationTests {
+class MapserverApplicationTests {
 
 	@Test
 	void contextLoads() {
