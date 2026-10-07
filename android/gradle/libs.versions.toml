@@ -7,7 +7,8 @@ appcompat = "1.6.1"
 material = "1.10.0"
 activityKtx = "1.8.0"
 constraintlayout = "2.1.4"
-kakao = "2.25.0" # 20.08.31 카카오톡
+kakao = "2.25.0"
+kakao-map = "2.15.2"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -18,6 +19,7 @@ material = { group = "com.google.android.material", name = "material", version.r
 activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref = "activityKtx" }
 constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
 kakao-sdk-all = { module = "com.kakao.sdk:v2-all", version.ref = "kakao" }
+kakao-map = { group = "com.kakao.maps.open", name = "android", version.ref = "kakao-map" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

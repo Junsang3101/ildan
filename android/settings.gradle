@@ -21,6 +21,7 @@ dependencyResolutionManagement {
         mavenCentral()
         // 카카오 maven 주소
         maven { url = uri("https://devrepo.kakao.com/nexus/content/groups/public/") }
+        maven { url 'https://devrepo.kakao.com/nexus/repository/kakaomap-releases/' }
     }
 }
 
