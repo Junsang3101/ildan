@@ -32,6 +32,8 @@ android {
 }
 
 dependencies {
+    //implementation("com.kakao.sdk:v2-all:${LATEST_VERSION}")
+    implementation(libs.kakao.sdk.all)
     implementation libs.activity.ktx
     implementation libs.appcompat
     implementation libs.constraintlayout
