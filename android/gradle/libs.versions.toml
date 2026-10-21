@@ -9,6 +9,7 @@ activityKtx = "1.8.0"
 constraintlayout = "2.1.4"
 kakao = "2.25.0"
 kakao-map = "2.15.2"
+retrofit = "3.0.0"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -20,7 +21,16 @@ activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref
 constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
 kakao-sdk-all = { module = "com.kakao.sdk:v2-all", version.ref = "kakao" }
 kakao-map = { group = "com.kakao.maps.open", name = "android", version.ref = "kakao-map" }
+retrofit-core = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
+retrofit-converter-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
+retrofit-converter-scalars = { module = "com.squareup.retrofit2:converter-scalars", version.ref = "retrofit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 
+[bundles]
+retrofit = [
+    "retrofit-core",
+    "retrofit-converter-gson",
+    "retrofit-converter-scalars"
+]

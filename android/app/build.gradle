@@ -36,6 +36,7 @@ android {
 
 dependencies {
     //implementation("com.kakao.sdk:v2-all:${LATEST_VERSION}")
+    implementation(libs.bundles.retrofit)
     implementation libs.kakao.sdk.all
     implementation libs.kakao.map
     implementation libs.activity.ktx
