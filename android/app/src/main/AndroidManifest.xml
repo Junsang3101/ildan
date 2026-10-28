@@ -27,6 +27,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".test.MapTestActivity"
+            android:exported="true">
+
+            <!-- 앱을 켰을 때 이 화면부터 바로 테스트해보고 싶다면 아래 intent-filter를 여기에 켜두세요 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+        </activity>
     </application>
 
 </manifest>
