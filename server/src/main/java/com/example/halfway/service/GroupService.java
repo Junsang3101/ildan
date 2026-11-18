@@ -1,0 +1,240 @@
+package com.example.halfway.service;
+
+import com.example.halfway.api.ApiDtos.ConfirmMeetingRequest;
+import com.example.halfway.api.ApiDtos.CreateGroupRequest;
+import com.example.halfway.api.ApiDtos.GroupResponse;
+import com.example.halfway.api.ApiDtos.JoinGroupRequest;
+import com.example.halfway.api.ApiDtos.MeetingResponse;
+import com.example.halfway.api.ApiDtos.MemberResponse;
+import com.example.halfway.api.ApiDtos.PlaceResponse;
+import com.example.halfway.api.ApiDtos.RecommendationResponse;
+import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
+import com.example.halfway.domain.AppUser;
+import com.example.halfway.domain.ConfirmedMeeting;
+import com.example.halfway.domain.GroupMember;
+import com.example.halfway.domain.GroupRoom;
+import com.example.halfway.domain.StartingLocation;
+import com.example.halfway.repository.ConfirmedMeetingRepository;
+import com.example.halfway.repository.GroupMemberRepository;
+import com.example.halfway.repository.GroupRepository;
+import com.example.halfway.repository.StartingLocationRepository;
+import com.example.halfway.repository.UserRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class GroupService {
+	private static final int MAX_MEMBERS = 6;
+
+	private final UserRepository userRepository;
+	private final GroupRepository groupRepository;
+	private final GroupMemberRepository memberRepository;
+	private final StartingLocationRepository locationRepository;
+	private final ConfirmedMeetingRepository meetingRepository;
+	private final PlaceCatalog placeCatalog;
+
+	public GroupService(
+		UserRepository userRepository,
+		GroupRepository groupRepository,
+		GroupMemberRepository memberRepository,
+		StartingLocationRepository locationRepository,
+		ConfirmedMeetingRepository meetingRepository,
+		PlaceCatalog placeCatalog
+	) {
+		this.userRepository = userRepository;
+		this.groupRepository = groupRepository;
+		this.memberRepository = memberRepository;
+		this.locationRepository = locationRepository;
+		this.meetingRepository = meetingRepository;
+		this.placeCatalog = placeCatalog;
+	}
+
+	@Transactional
+	public GroupResponse create(CreateGroupRequest request) {
+		AppUser user = userRepository.saveAndFlush(new AppUser(request.nickname().trim()));
+		String inviteCode = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+		GroupRoom room = groupRepository.saveAndFlush(new GroupRoom(request.name().trim(), inviteCode, user.getId()));
+		memberRepository.save(new GroupMember(room.getId(), user.getId()));
+		return toResponse(room, user.getId());
+	}
+
+	@Transactional(readOnly = true)
+	public List<GroupResponse> list(Long userId) {
+		List<GroupRoom> rooms;
+		if (userId == null) {
+			rooms = groupRepository.findAllByOrderByIdDesc();
+		} else {
+			rooms = memberRepository.findAllByUserId(userId).stream()
+				.map(member -> groupRepository.findById(member.getGroupId()).orElse(null))
+				.filter(room -> room != null)
+				.toList();
+		}
+		return rooms.stream().map(room -> toResponse(room, null)).toList();
+	}
+
+	@Transactional(readOnly = true)
+	public GroupResponse get(Long groupId) {
+		return toResponse(requireGroup(groupId), null);
+	}
+
+	@Transactional
+	public GroupResponse join(JoinGroupRequest request) {
+		GroupRoom room = groupRepository.findByInviteCodeForUpdate(request.inviteCode().trim())
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "초대 코드를 찾을 수 없습니다."));
+		long memberCount = memberRepository.countByGroupId(room.getId());
+		if (memberCount >= MAX_MEMBERS) {
+			throw new ApiException(HttpStatus.CONFLICT, "그룹에 빈 자리가 없습니다.");
+		}
+		AppUser user = userRepository.saveAndFlush(new AppUser(request.nickname().trim()));
+		GroupMember member = memberRepository.saveAndFlush(new GroupMember(room.getId(), user.getId()));
+		PlaceResponse start = placeCatalog.require(request.startPlaceId().trim());
+		locationRepository.save(new StartingLocation(member.getId(), start.name(), start.latitude(), start.longitude()));
+		return toResponse(room, user.getId());
+	}
+
+	@Transactional
+	public MemberResponse setStartLocation(Long groupId, Long userId, SetStartLocationRequest request) {
+		GroupMember member = requireMember(groupId, userId);
+		PlaceResponse place = resolvePlace(request.placeId(), request.name(), request.latitude(), request.longitude());
+		StartingLocation location = locationRepository.findByMemberId(member.getId())
+			.orElseGet(() -> new StartingLocation(member.getId(), place.name(), place.latitude(), place.longitude()));
+		location.update(place.name(), place.latitude(), place.longitude());
+		locationRepository.save(location);
+		AppUser user = userRepository.findById(userId)
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "사용자를 찾을 수 없습니다."));
+		GroupRoom room = requireGroup(groupId);
+		return new MemberResponse(member.getId(), userId, user.getNickname(),
+			room.getHostUserId().equals(userId) ? "그룹장" : "멤버", place);
+	}
+
+	@Transactional(readOnly = true)
+	public List<RecommendationResponse> recommendations(Long groupId) {
+		requireGroup(groupId);
+		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
+		List<StartingLocation> starts = locationRepository.findAllByMemberIdIn(
+			members.stream().map(GroupMember::getId).toList());
+		if (members.size() < 2 || starts.size() != members.size()) {
+			return List.of();
+		}
+		List<RecommendationResponse> recommendations = placeCatalog.search(null).stream()
+			.map(place -> {
+				List<Double> distances = starts.stream()
+					.map(start -> distanceKm(start.getLatitude(), start.getLongitude(),
+						place.latitude(), place.longitude()))
+					.toList();
+				double mean = distances.stream().mapToDouble(Double::doubleValue).average().orElse(0);
+				double range = distances.stream().mapToDouble(Double::doubleValue).max().orElse(0)
+					- distances.stream().mapToDouble(Double::doubleValue).min().orElse(0);
+				return new RecommendationResponse(place, mean + range, distances);
+			})
+			.sorted(Comparator.comparingDouble(RecommendationResponse::score))
+			.limit(5)
+			.toList();
+		return recommendations;
+	}
+
+	@Transactional
+	public MeetingResponse confirmMeeting(Long groupId, ConfirmMeetingRequest request) {
+		GroupRoom room = requireGroup(groupId);
+		PlaceResponse place = resolvePlace(request.placeId(), request.name(), request.latitude(), request.longitude());
+		LocalDate date = request.date() == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : request.date();
+		ConfirmedMeeting meeting = new ConfirmedMeeting(
+			groupId, place.name(), place.latitude(), place.longitude(), date);
+		meetingRepository.save(meeting);
+		return toMeetingResponse(room, meeting);
+	}
+
+	@Transactional(readOnly = true)
+	public List<MeetingResponse> meetings(LocalDate date, Long userId) {
+		LocalDate requestedDate = date == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : date;
+		List<ConfirmedMeeting> meetings;
+		if (userId == null) {
+			meetings = meetingRepository.findAllByOrderByGroupId().stream()
+				.filter(meeting -> meeting.getMeetingDate().equals(requestedDate))
+				.toList();
+		} else {
+			List<Long> groupIds = memberRepository.findAllByUserId(userId).stream()
+				.map(GroupMember::getGroupId).toList();
+			if (groupIds.isEmpty()) {
+				return List.of();
+			}
+			meetings = meetingRepository.findAllByGroupIdInOrderByGroupId(groupIds).stream()
+				.filter(meeting -> meeting.getMeetingDate().equals(requestedDate))
+				.toList();
+		}
+		Map<Long, GroupRoom> rooms = new HashMap<>();
+		return meetings.stream().map(meeting -> {
+			GroupRoom room = rooms.computeIfAbsent(meeting.getGroupId(), id -> requireGroup(id));
+			return toMeetingResponse(room, meeting);
+		}).toList();
+	}
+
+	private GroupResponse toResponse(GroupRoom room, Long currentUserId) {
+		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(room.getId());
+		Map<Long, StartingLocation> locations = new HashMap<>();
+		locationRepository.findAllByMemberIdIn(members.stream().map(GroupMember::getId).toList())
+			.forEach(location -> locations.put(location.getMemberId(), location));
+		List<Long> userIds = members.stream().map(GroupMember::getUserId).toList();
+		Map<Long, AppUser> users = new HashMap<>();
+		userRepository.findAllById(userIds).forEach(user -> users.put(user.getId(), user));
+
+		List<MemberResponse> memberResponses = members.stream().map(member -> {
+			AppUser user = users.get(member.getUserId());
+			StartingLocation location = locations.get(member.getId());
+			PlaceResponse place = location == null ? null : new PlaceResponse(
+				location.getName(), location.getName(), location.getLatitude(), location.getLongitude());
+			return new MemberResponse(member.getId(), member.getUserId(), user.getNickname(),
+				room.getHostUserId().equals(member.getUserId()) ? "그룹장" : "멤버", place);
+		}).toList();
+
+		ConfirmedMeeting meeting = meetingRepository.findByGroupId(room.getId()).orElse(null);
+		String lastPlace = meeting == null ? "" : meeting.getName();
+		return new GroupResponse(room.getId(), room.getName(), room.getInviteCode(), currentUserId,
+			members.size(), MAX_MEMBERS, lastPlace, memberResponses,
+			meeting == null ? null : toMeetingResponse(room, meeting));
+	}
+
+	private MeetingResponse toMeetingResponse(GroupRoom room, ConfirmedMeeting meeting) {
+		PlaceResponse place = new PlaceResponse(meeting.getName(), meeting.getName(),
+			meeting.getLatitude(), meeting.getLongitude());
+		return new MeetingResponse(room.getId(), room.getName(), place, meeting.getMeetingDate());
+	}
+
+	private GroupMember requireMember(Long groupId, Long userId) {
+		requireGroup(groupId);
+		return memberRepository.findByGroupIdAndUserId(groupId, userId)
+			.orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "그룹 멤버가 아닙니다."));
+	}
+
+	private GroupRoom requireGroup(Long groupId) {
+		return groupRepository.findById(groupId)
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "그룹을 찾을 수 없습니다."));
+	}
+
+	private PlaceResponse resolvePlace(String placeId, String name, Double latitude, Double longitude) {
+		if (placeId != null && !placeId.isBlank()) {
+			return placeCatalog.require(placeId.trim());
+		}
+		return placeCatalog.custom(name, latitude, longitude);
+	}
+
+	private static double distanceKm(double lat1, double lon1, double lat2, double lon2) {
+		double lat1Rad = Math.toRadians(lat1);
+		double lat2Rad = Math.toRadians(lat2);
+		double deltaLat = Math.toRadians(lat2 - lat1);
+		double deltaLon = Math.toRadians(lon2 - lon1);
+		double a = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
+			+ Math.cos(lat1Rad) * Math.cos(lat2Rad)
+			* Math.sin(deltaLon / 2) * Math.sin(deltaLon / 2);
+		return 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
+	}
+}

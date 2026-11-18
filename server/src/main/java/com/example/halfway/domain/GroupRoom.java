@@ -1,0 +1,56 @@
+package com.example.halfway.domain;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "rooms")
+public class GroupRoom {
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	@Column(name = "room_id")
+	private Long id;
+
+	@Column(name = "room_name", nullable = false, length = 100)
+	private String name;
+
+	@Column(name = "invite_code", nullable = false, unique = true, length = 50)
+	private String inviteCode;
+
+	@Column(name = "host_user_id", nullable = false)
+	private Long hostUserId;
+
+	@Column(name = "created_at", nullable = false)
+	private LocalDateTime createdAt = LocalDateTime.now();
+
+	protected GroupRoom() {
+	}
+
+	public GroupRoom(String name, String inviteCode, Long hostUserId) {
+		this.name = name;
+		this.inviteCode = inviteCode;
+		this.hostUserId = hostUserId;
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public String getName() {
+		return name;
+	}
+
+	public String getInviteCode() {
+		return inviteCode;
+	}
+
+	public Long getHostUserId() {
+		return hostUserId;
+	}
+}

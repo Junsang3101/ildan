@@ -34,6 +34,7 @@ CREATE TABLE `final_places` (
   `address` varchar(255) DEFAULT NULL,
   `latitude` decimal(10,7) NOT NULL,
   `longitude` decimal(10,7) NOT NULL,
+  `meeting_date` date DEFAULT NULL,
   `selected_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`room_id`),
   CONSTRAINT `final_places_ibfk_1` FOREIGN KEY (`room_id`) REFERENCES `rooms` (`room_id`) ON DELETE CASCADE
