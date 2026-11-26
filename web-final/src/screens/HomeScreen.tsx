@@ -1,4 +1,4 @@
-import { getMeetings, searchPlaces, type ApiMeeting } from '../api'
+import { getMeetings, searchPlaces, type ApiMeeting, type ApiUser } from '../api'
 import { today, type Place } from '../meeting'
 import type { Group } from './GroupScreen'
 import { useEffect, useState } from 'react'
@@ -9,6 +9,12 @@ interface Props {
   onNavigate: (tab: Tab) => void
   groups: Group[]
   onOpenGroup: (id: string) => void
+  currentUser: ApiUser | null
+  authLoading: boolean
+  googleLoginEnabled: boolean
+  authBusy: boolean
+  onGoogleLogin: () => void
+  onGoogleLogout: () => void
 }
 
 const FEATURE_CARDS = [
@@ -18,7 +24,10 @@ const FEATURE_CARDS = [
   { icon: '🗺', label: '지도 탐색', color: '#FFF2F6', iconBg: '#F4BDD0', tab: 'group' as Tab },
 ]
 
-export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
+export default function HomeScreen({
+  onNavigate, groups, onOpenGroup, currentUser, authLoading, googleLoginEnabled, authBusy,
+  onGoogleLogin, onGoogleLogout,
+}: Props) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [showAll, setShowAll] = useState(false)
@@ -84,6 +93,29 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
               <span style={{ color: '#F3AFC2' }}>오늘 어디서 만날까요?</span>
             </h1>
           </div>
+        </div>
+
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[#F1D9E3] bg-white p-3">
+          <div className="min-w-0">
+            <p className="m-0 text-sm font-bold text-[#4B3440]">
+              {authLoading ? '로그인 상태 확인 중...' : currentUser ? `${currentUser.nickname}님 로그인 중` : '로그인하면 그룹을 보존할 수 있어요'}
+            </p>
+            {currentUser?.email && <p className="m-0 truncate text-xs text-[#8A7180]">{currentUser.email}</p>}
+            {!authLoading && !currentUser && !googleLoginEnabled && (
+              <p className="m-0 mt-1 text-xs text-[#8A7180]">서버 .env에 Google OAuth 설정이 필요합니다.</p>
+            )}
+          </div>
+          {currentUser ? (
+            <button type="button" disabled={authBusy} onClick={onGoogleLogout}
+              className="shrink-0 rounded-xl border border-[#F1D9E3] px-3 py-2 text-xs font-bold text-[#A95774] disabled:opacity-50">
+              {authBusy ? '로그아웃 중...' : '로그아웃'}
+            </button>
+          ) : (
+            <button type="button" disabled={authLoading || !googleLoginEnabled} onClick={onGoogleLogin}
+              className="shrink-0 rounded-xl bg-[#F3AFC2] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+              Google 로그인
+            </button>
+          )}
         </div>
 
         {/* Search bar */}

@@ -3,6 +3,7 @@ package com.example.halfway;
 import com.example.halfway.api.ApiDtos.CreateGroupRequest;
 import com.example.halfway.api.ApiDtos.GroupResponse;
 import com.example.halfway.api.ApiDtos.JoinGroupRequest;
+import com.example.halfway.domain.AppUser;
 import com.example.halfway.repository.ConfirmedMeetingRepository;
 import com.example.halfway.repository.GroupMemberRepository;
 import com.example.halfway.repository.GroupRepository;
@@ -66,5 +67,22 @@ class InactiveRoomCleanupTests {
 		assertThat(groupRepository.existsById(active.id())).isTrue();
 		assertThat(userRepository.existsById(inactive.currentUserId())).isFalse();
 		assertThat(userRepository.existsById(active.currentUserId())).isTrue();
+	}
+
+	@Test
+	void keepsInactiveRoomThatContainsGoogleAccount() {
+		AppUser account = userRepository.saveAndFlush(
+			new AppUser("Google 사용자", "cleanup-sub-" + System.nanoTime(), "keep@example.com"));
+		GroupResponse accountGroup = groupService.create(
+			new CreateGroupRequest("계정 그룹", "무시"), account.getId());
+		jdbcTemplate.update(
+			"update rooms set last_activity_at = ? where room_id = ?",
+			LocalDateTime.now().minusMinutes(11),
+			accountGroup.id());
+
+		inactiveRoomCleanup.deleteInactiveRooms();
+
+		assertThat(groupRepository.existsById(accountGroup.id())).isTrue();
+		assertThat(userRepository.existsById(account.getId())).isTrue();
 	}
 }

@@ -15,7 +15,8 @@ public class WebConfig implements WebMvcConfigurer {
 				"http://localhost:5173",
 				"http://127.0.0.1:5173"
 			)
-			.allowedMethods("GET", "POST", "PUT", "PATCH", "OPTIONS")
-			.allowedHeaders("Content-Type", "X-User-Id");
+			.allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+			.allowedHeaders("Content-Type", "X-User-Id", "X-XSRF-TOKEN")
+			.allowCredentials(true);
 	}
 }

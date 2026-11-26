@@ -34,10 +34,27 @@ export interface ApiGroup {
   meeting: ApiMeeting | null
 }
 
+export interface ApiUser {
+  id: number
+  nickname: string
+  email: string | null
+}
+
+export interface GoogleLoginConfig {
+  enabled: boolean
+}
+
 export interface ApiRecommendation {
   place: ApiPlace
   score: number
   memberDistancesKm: number[]
+}
+
+export interface ApiSharedLocation {
+  userId: number
+  memberName: string
+  latitude: number
+  longitude: number
 }
 
 export interface TransitLeg {
@@ -57,6 +74,7 @@ export interface TransitCoordinate {
 export interface TransitMapLine {
   mode: string
   walking: boolean
+  approximate: boolean
   points: TransitCoordinate[]
 }
 
@@ -80,14 +98,38 @@ export function getMeetings(date: string) {
   return request<ApiMeeting[]>(`/meetings?date=${encodeURIComponent(date)}`)
 }
 
-const API_BASE_URL = `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '')}/api/v1`
+const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '')
+const API_BASE_URL = `${API_ORIGIN}/api/v1`
+let csrfToken: string | undefined
+let csrfTokenRequest: Promise<string> | undefined
+
+async function getCsrfToken() {
+  if (csrfToken) return csrfToken
+  if (!csrfTokenRequest) {
+    csrfTokenRequest = fetch(`${API_BASE_URL}/auth/csrf`, { credentials: 'include' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`CSRF 토큰을 가져오지 못했습니다. (${response.status})`)
+        const body = await response.json() as { token?: unknown }
+        if (typeof body.token !== 'string') throw new Error('서버에서 CSRF 토큰을 받지 못했습니다.')
+        csrfToken = body.token
+        return body.token
+      })
+      .finally(() => { csrfTokenRequest = undefined })
+  }
+  return csrfTokenRequest
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const method = (init?.method ?? 'GET').toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    headers.set('X-XSRF-TOKEN', await getCsrfToken())
+  }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers,
+    credentials: 'include',
   })
 
   if (!response.ok) {
@@ -100,12 +142,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+export function getGoogleLoginConfig() {
+  return request<GoogleLoginConfig>('/auth/config')
+}
+
+export async function getCurrentUser() {
+  return (await request<ApiUser | undefined>('/auth/me')) ?? null
+}
+
+export function startGoogleLogin() {
+  window.location.assign(`${API_ORIGIN}/oauth2/authorization/google`)
+}
+
+export async function logoutGoogle() {
+  try {
+    await request<void>('/auth/logout', { method: 'POST' })
+  } finally {
+    csrfToken = undefined
+  }
+}
+
 export function getGroups() {
   return request<ApiGroup[]>('/groups')
 }
 
-export function getGroup(groupId: string) {
-  return request<ApiGroup>(`/groups/${encodeURIComponent(groupId)}`)
+export function getGroup(groupId: string, userId?: number) {
+  const headers = userId === undefined ? undefined : { 'X-User-Id': String(userId) }
+  return request<ApiGroup>(`/groups/${encodeURIComponent(groupId)}`, { headers })
 }
 
 export function createGroup(name: string, nickname: string) {
@@ -115,10 +178,16 @@ export function createGroup(name: string, nickname: string) {
   })
 }
 
-export function joinGroup(inviteCode: string, nickname: string, startPlaceId: string) {
+export function joinGroup(inviteCode: string, nickname: string, start: Place) {
   return request<ApiGroup>('/groups/join', {
     method: 'POST',
-    body: JSON.stringify({ inviteCode, nickname, startPlaceId }),
+    body: JSON.stringify({
+      inviteCode,
+      nickname,
+      startName: start.name,
+      startLatitude: start.lat,
+      startLongitude: start.lng,
+    }),
   })
 }
 
@@ -130,14 +199,30 @@ export function recordGroupActivity(groupId: string, userId: number) {
 }
 
 export function setStartLocation(groupId: string, userId: number, place: Place) {
-  const body = place.name === '핀으로 지정한 위치'
-    ? { name: place.name, latitude: place.lat, longitude: place.lng }
-    : { placeId: place.name }
-
   return request(`/groups/${encodeURIComponent(groupId)}/members/me/start-location`, {
     method: 'PATCH',
     headers: { 'X-User-Id': String(userId) },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ name: place.name, latitude: place.lat, longitude: place.lng }),
+  })
+}
+
+export function updateSharedLocation(groupId: string, place: Place) {
+  return request<void>(`/groups/${encodeURIComponent(groupId)}/members/me/shared-location`, {
+    method: 'PUT',
+    body: JSON.stringify({ latitude: place.lat, longitude: place.lng }),
+  })
+}
+
+export function clearSharedLocation(groupId: string, keepalive = false) {
+  return request<void>(`/groups/${encodeURIComponent(groupId)}/members/me/shared-location`, {
+    method: 'DELETE',
+    keepalive,
+  })
+}
+
+export function getSharedLocations(groupId: string, signal?: AbortSignal) {
+  return request<ApiSharedLocation[]>(`/groups/${encodeURIComponent(groupId)}/shared-locations`, {
+    signal,
   })
 }
 
@@ -149,12 +234,22 @@ export function getTransitRoutes(
   groupId: string,
   latitude: number,
   longitude: number,
-  signal?: AbortSignal,
+  options?: {
+    signal?: AbortSignal
+    currentUserId?: number
+    startLocation?: Place
+  },
 ) {
   const query = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude) })
+  const headers = new Headers()
+  if (options?.startLocation && options.currentUserId !== undefined) {
+    query.set('startLatitude', String(options.startLocation.lat))
+    query.set('startLongitude', String(options.startLocation.lng))
+    headers.set('X-User-Id', String(options.currentUserId))
+  }
   return request<MemberTransitRoutes[]>(
     `/groups/${encodeURIComponent(groupId)}/transit-routes?${query.toString()}`,
-    { signal },
+    { signal: options?.signal, headers },
   )
 }
 
@@ -168,6 +263,10 @@ export function confirmMeeting(groupId: string, userId: number, place: Place, da
     headers: { 'X-User-Id': String(userId) },
     body: JSON.stringify(body),
   })
+}
+
+export function deleteGroup(groupId: string) {
+  return request<void>(`/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' })
 }
 
 export function searchPlaces(query: string) {

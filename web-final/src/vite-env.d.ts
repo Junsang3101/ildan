@@ -24,6 +24,7 @@ interface KakaoMarker {
   setMap(map: KakaoMap | null): void
   setPosition(position: KakaoLatLng): void
   setTitle(title: string): void
+  setDraggable(draggable: boolean): void
 }
 
 interface KakaoCustomOverlay {
@@ -33,6 +34,22 @@ interface KakaoCustomOverlay {
 
 interface KakaoPolyline {
   setMap(map: KakaoMap | null): void
+}
+
+interface KakaoPlaceResult {
+  place_name: string
+  address_name: string
+  road_address_name: string
+  x: string
+  y: string
+}
+
+interface KakaoAddressResult {
+  address_name: string
+  road_address?: { address_name: string } | null
+  address?: { address_name: string } | null
+  x: string
+  y: string
 }
 
 interface KakaoMaps {
@@ -61,6 +78,24 @@ interface KakaoMaps {
     strokeStyle?: string
     zIndex?: number
   }) => KakaoPolyline
+  services?: {
+    Places: new () => {
+      keywordSearch(
+        query: string,
+        callback: (results: KakaoPlaceResult[], status: string) => void,
+      ): void
+    }
+    Geocoder: new () => {
+      addressSearch(
+        query: string,
+        callback: (results: KakaoAddressResult[], status: string) => void,
+      ): void
+    }
+    Status: {
+      OK: string
+      ZERO_RESULT: string
+    }
+  }
   load(callback: () => void): void
   event: {
     addListener(

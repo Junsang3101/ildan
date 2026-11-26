@@ -9,12 +9,17 @@ import com.example.halfway.api.ApiDtos.MemberResponse;
 import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
 import com.example.halfway.api.ApiDtos.RecommendationResponse;
+import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
+import com.example.halfway.api.ApiDtos.SharedLocationResponse;
+import com.example.halfway.domain.AppUser;
 import com.example.halfway.service.GroupService;
+import com.example.halfway.service.GoogleAccountService;
 import com.example.halfway.service.PlaceCatalog;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,72 +40,128 @@ import java.util.List;
 public class GroupController {
 	private final GroupService groupService;
 	private final PlaceCatalog placeCatalog;
+	private final GoogleAccountService googleAccountService;
 
-	public GroupController(GroupService groupService, PlaceCatalog placeCatalog) {
+	public GroupController(
+		GroupService groupService,
+		PlaceCatalog placeCatalog,
+		GoogleAccountService googleAccountService
+	) {
 		this.groupService = groupService;
 		this.placeCatalog = placeCatalog;
+		this.googleAccountService = googleAccountService;
 	}
 
 	@GetMapping("/groups")
 	public List<GroupResponse> listGroups(@RequestParam(required = false) Long userId) {
-		return groupService.list(userId);
+		return groupService.list(googleAccountService.resolveUserId(userId));
 	}
 
 	@PostMapping("/groups")
 	@ResponseStatus(HttpStatus.CREATED)
 	public GroupResponse createGroup(@Valid @RequestBody CreateGroupRequest request) {
-		return groupService.create(request);
+		Long accountUserId = googleAccountService.currentUser().map(AppUser::getId).orElse(null);
+		return groupService.create(request, accountUserId);
 	}
 
 	@GetMapping("/groups/{groupId}")
-	public GroupResponse getGroup(@PathVariable Long groupId) {
-		return groupService.get(groupId);
+	public GroupResponse getGroup(
+		@PathVariable Long groupId,
+		@RequestHeader(value = "X-User-Id", required = false) Long userId
+	) {
+		return groupService.get(groupId, googleAccountService.resolveUserId(userId));
 	}
 
 	@PostMapping("/groups/join")
 	public GroupResponse joinGroup(@Valid @RequestBody JoinGroupRequest request) {
-		return groupService.join(request);
+		Long accountUserId = googleAccountService.currentUser().map(AppUser::getId).orElse(null);
+		return groupService.join(request, accountUserId);
 	}
 
 	@PostMapping("/groups/{groupId}/presence")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void recordGroupPresence(
 		@PathVariable Long groupId,
-		@RequestHeader("X-User-Id") Long userId
+		@RequestHeader(value = "X-User-Id", required = false) Long userId
 	) {
-		groupService.recordActivity(groupId, userId);
+		groupService.recordActivity(groupId, googleAccountService.requireUserId(userId));
 	}
 
 	@PatchMapping("/groups/{groupId}/members/me/start-location")
 	public MemberResponse setStartLocation(
 		@PathVariable Long groupId,
-		@RequestHeader("X-User-Id") Long userId,
+		@RequestHeader(value = "X-User-Id", required = false) Long userId,
 		@Valid @RequestBody SetStartLocationRequest request
 	) {
-		return groupService.setStartLocation(groupId, userId, request);
+		return groupService.setStartLocation(groupId, googleAccountService.requireUserId(userId), request);
+	}
+
+	@PutMapping("/groups/{groupId}/members/me/shared-location")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void updateSharedLocation(
+		@PathVariable Long groupId,
+		@Valid @RequestBody SetSharedLocationRequest request
+	) {
+		groupService.updateSharedLocation(groupId, googleAccountService.requireGoogleUser().getId(), request);
+	}
+
+	@DeleteMapping("/groups/{groupId}/members/me/shared-location")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void clearSharedLocation(
+		@PathVariable Long groupId
+	) {
+		groupService.clearSharedLocation(groupId, googleAccountService.requireGoogleUser().getId());
+	}
+
+	@GetMapping("/groups/{groupId}/shared-locations")
+	public List<SharedLocationResponse> getSharedLocations(
+		@PathVariable Long groupId
+	) {
+		return groupService.sharedLocations(groupId, googleAccountService.requireGoogleUser().getId());
 	}
 
 	@GetMapping("/groups/{groupId}/recommendations")
-	public List<RecommendationResponse> getRecommendations(@PathVariable Long groupId) {
-		return groupService.recommendations(groupId);
+	public List<RecommendationResponse> getRecommendations(
+		@PathVariable Long groupId,
+		@RequestHeader(value = "X-User-Id", required = false) Long userId
+	) {
+		return groupService.recommendations(groupId, googleAccountService.resolveUserId(userId));
 	}
 
 	@GetMapping("/groups/{groupId}/transit-routes")
 	public List<MemberTransitResponse> getTransitRoutes(
 		@PathVariable Long groupId,
 		@RequestParam double latitude,
-		@RequestParam double longitude
+		@RequestParam double longitude,
+		@RequestHeader(value = "X-User-Id", required = false) Long currentUserId,
+		@RequestParam(required = false) Double startLatitude,
+		@RequestParam(required = false) Double startLongitude
 	) {
-		return groupService.transitRoutes(groupId, latitude, longitude);
+		return groupService.transitRoutes(
+			groupId,
+			latitude,
+			longitude,
+			googleAccountService.resolveUserId(currentUserId),
+			startLatitude,
+			startLongitude);
 	}
 
 	@PutMapping("/groups/{groupId}/meeting")
 	public MeetingResponse confirmMeeting(
 		@PathVariable Long groupId,
-		@RequestHeader("X-User-Id") Long userId,
+		@RequestHeader(value = "X-User-Id", required = false) Long userId,
 		@Valid @RequestBody ConfirmMeetingRequest request
 	) {
-		return groupService.confirmMeeting(groupId, userId, request);
+		return groupService.confirmMeeting(groupId, googleAccountService.requireUserId(userId), request);
+	}
+
+	@DeleteMapping("/groups/{groupId}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void deleteGroup(
+		@PathVariable Long groupId,
+		@RequestHeader(value = "X-User-Id", required = false) Long userId
+	) {
+		groupService.deleteGroup(groupId, googleAccountService.requireUserId(userId));
 	}
 
 	@GetMapping("/meetings")
@@ -108,7 +169,7 @@ public class GroupController {
 		@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
 		@RequestParam(required = false) Long userId
 	) {
-		return groupService.meetings(date, userId);
+		return groupService.meetings(date, googleAccountService.resolveUserId(userId));
 	}
 
 	@GetMapping("/places")

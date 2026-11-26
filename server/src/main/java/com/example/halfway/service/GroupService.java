@@ -9,7 +9,9 @@ import com.example.halfway.api.ApiDtos.MemberResponse;
 import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
 import com.example.halfway.api.ApiDtos.RecommendationResponse;
+import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
+import com.example.halfway.api.ApiDtos.SharedLocationResponse;
 import com.example.halfway.api.ApiDtos.TransitOptionResponse;
 import com.example.halfway.domain.AppUser;
 import com.example.halfway.domain.ConfirmedMeeting;
@@ -44,6 +46,7 @@ public class GroupService {
 	private final ConfirmedMeetingRepository meetingRepository;
 	private final PlaceCatalog placeCatalog;
 	private final OdsayTransitService odsayTransitService;
+	private final LiveLocationRegistry liveLocationRegistry;
 
 	public GroupService(
 		UserRepository userRepository,
@@ -52,7 +55,8 @@ public class GroupService {
 		StartingLocationRepository locationRepository,
 		ConfirmedMeetingRepository meetingRepository,
 		PlaceCatalog placeCatalog,
-		OdsayTransitService odsayTransitService
+		OdsayTransitService odsayTransitService,
+		LiveLocationRegistry liveLocationRegistry
 	) {
 		this.userRepository = userRepository;
 		this.groupRepository = groupRepository;
@@ -61,11 +65,20 @@ public class GroupService {
 		this.meetingRepository = meetingRepository;
 		this.placeCatalog = placeCatalog;
 		this.odsayTransitService = odsayTransitService;
+		this.liveLocationRegistry = liveLocationRegistry;
 	}
 
 	@Transactional
 	public GroupResponse create(CreateGroupRequest request) {
-		AppUser user = userRepository.saveAndFlush(new AppUser(request.nickname().trim()));
+		return create(request, null);
+	}
+
+	@Transactional
+	public GroupResponse create(CreateGroupRequest request, Long accountUserId) {
+		AppUser user = accountUserId == null
+			? userRepository.saveAndFlush(new AppUser(request.nickname().trim()))
+			: userRepository.findById(accountUserId)
+				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "로그인 계정을 찾을 수 없습니다."));
 		String inviteCode = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
 		GroupRoom room = groupRepository.saveAndFlush(new GroupRoom(request.name().trim(), inviteCode, user.getId()));
 		memberRepository.save(new GroupMember(room.getId(), user.getId()));
@@ -83,25 +96,46 @@ public class GroupService {
 				.filter(room -> room != null)
 				.toList();
 		}
-		return rooms.stream().map(room -> toResponse(room, null)).toList();
+		return rooms.stream().map(room -> toResponse(room, userId)).toList();
 	}
 
 	@Transactional(readOnly = true)
 	public GroupResponse get(Long groupId) {
-		return toResponse(requireGroup(groupId), null);
+		return get(groupId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public GroupResponse get(Long groupId, Long userId) {
+		GroupRoom room = requireGroup(groupId);
+		if (userId != null) {
+			requireMember(groupId, userId);
+		}
+		return toResponse(room, userId);
 	}
 
 	@Transactional
 	public GroupResponse join(JoinGroupRequest request) {
+		return join(request, null);
+	}
+
+	@Transactional
+	public GroupResponse join(JoinGroupRequest request, Long accountUserId) {
 		GroupRoom room = groupRepository.findByInviteCodeForUpdate(request.inviteCode().trim())
 			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "초대 코드를 찾을 수 없습니다."));
 		long memberCount = memberRepository.countByGroupId(room.getId());
 		if (memberCount >= MAX_MEMBERS) {
 			throw new ApiException(HttpStatus.CONFLICT, "그룹에 빈 자리가 없습니다.");
 		}
-		AppUser user = userRepository.saveAndFlush(new AppUser(request.nickname().trim()));
+		AppUser user = accountUserId == null
+			? userRepository.saveAndFlush(new AppUser(request.nickname().trim()))
+			: userRepository.findById(accountUserId)
+				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "로그인 계정을 찾을 수 없습니다."));
+		if (memberRepository.findByGroupIdAndUserId(room.getId(), user.getId()).isPresent()) {
+			throw new ApiException(HttpStatus.CONFLICT, "이미 그룹 멤버입니다.");
+		}
 		GroupMember member = memberRepository.saveAndFlush(new GroupMember(room.getId(), user.getId()));
-		PlaceResponse start = placeCatalog.require(request.startPlaceId().trim());
+		PlaceResponse start = resolvePlace(
+			request.startPlaceId(), request.startName(), request.startLatitude(), request.startLongitude());
 		locationRepository.save(new StartingLocation(member.getId(), start.name(), start.latitude(), start.longitude()));
 		room.recordActivity();
 		return toResponse(room, user.getId());
@@ -129,9 +163,49 @@ public class GroupService {
 			room.getHostUserId().equals(userId) ? "그룹장" : "멤버", place);
 	}
 
+	public void updateSharedLocation(Long groupId, Long userId, SetSharedLocationRequest request) {
+		requireMember(groupId, userId);
+		if (request.latitude() == null || request.longitude() == null
+			|| !Double.isFinite(request.latitude()) || !Double.isFinite(request.longitude())
+			|| request.latitude() < -90 || request.latitude() > 90
+			|| request.longitude() < -180 || request.longitude() > 180) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "현재 위치 좌표가 올바르지 않습니다.");
+		}
+		liveLocationRegistry.update(groupId, userId, request.latitude(), request.longitude());
+	}
+
+	public void clearSharedLocation(Long groupId, Long userId) {
+		requireMember(groupId, userId);
+		liveLocationRegistry.remove(groupId, userId);
+	}
+
+	@Transactional(readOnly = true)
+	public List<SharedLocationResponse> sharedLocations(Long groupId, Long userId) {
+		requireMember(groupId, userId);
+		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
+		Map<Long, String> memberNames = new HashMap<>();
+		userRepository.findAllById(members.stream().map(GroupMember::getUserId).toList())
+			.forEach(user -> memberNames.put(user.getId(), user.getNickname()));
+		return liveLocationRegistry.findByGroupId(groupId).stream()
+			.map(location -> new SharedLocationResponse(
+				location.userId(),
+				memberNames.get(location.userId()),
+				location.latitude(),
+				location.longitude()))
+			.toList();
+	}
+
 	@Transactional(readOnly = true)
 	public List<RecommendationResponse> recommendations(Long groupId) {
+		return recommendations(groupId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public List<RecommendationResponse> recommendations(Long groupId, Long userId) {
 		requireGroup(groupId);
+		if (userId != null) {
+			requireMember(groupId, userId);
+		}
 		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
 		List<StartingLocation> starts = locationRepository.findAllByMemberIdIn(
 			members.stream().map(GroupMember::getId).toList());
@@ -156,10 +230,41 @@ public class GroupService {
 	}
 
 	public List<MemberTransitResponse> transitRoutes(Long groupId, double latitude, double longitude) {
+		return transitRoutes(groupId, latitude, longitude, null, null, null);
+	}
+
+	public List<MemberTransitResponse> transitRoutes(
+		Long groupId,
+		double latitude,
+		double longitude,
+		Long currentUserId,
+		Double currentStartLatitude,
+		Double currentStartLongitude
+	) {
 		if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "약속 위치 좌표가 올바르지 않습니다.");
 		}
 		requireGroup(groupId);
+		if (currentUserId != null) {
+			requireMember(groupId, currentUserId);
+		}
+		boolean hasStartLatitude = currentStartLatitude != null;
+		boolean hasStartLongitude = currentStartLongitude != null;
+		if (hasStartLatitude != hasStartLongitude) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "현재 위치 좌표를 모두 보내야 합니다.");
+		}
+		boolean hasCurrentLocation = hasStartLatitude;
+		if (hasCurrentLocation) {
+			if (currentUserId == null) {
+				throw new ApiException(HttpStatus.BAD_REQUEST, "현재 위치를 사용할 사용자 정보가 필요합니다.");
+			}
+			if (!Double.isFinite(currentStartLatitude) || !Double.isFinite(currentStartLongitude)
+				|| currentStartLatitude < -90 || currentStartLatitude > 90
+				|| currentStartLongitude < -180 || currentStartLongitude > 180) {
+				throw new ApiException(HttpStatus.BAD_REQUEST, "현재 위치 좌표가 올바르지 않습니다.");
+			}
+			requireMember(groupId, currentUserId);
+		}
 		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
 		List<Long> memberIds = members.stream().map(GroupMember::getId).toList();
 		Map<Long, StartingLocation> locations = new HashMap<>();
@@ -172,16 +277,39 @@ public class GroupService {
 		return members.stream().map(member -> {
 			AppUser user = users.get(member.getUserId());
 			StartingLocation start = locations.get(member.getId());
-			List<TransitOptionResponse> options = start == null
+			boolean useCurrentLocation = hasCurrentLocation && currentUserId.equals(member.getUserId());
+			List<TransitOptionResponse> options = start == null && !useCurrentLocation
 				? List.of()
-				: odsayTransitService.routes(start.getLatitude(), start.getLongitude(), latitude, longitude);
+				: odsayTransitService.routes(
+					useCurrentLocation ? currentStartLatitude : start.getLatitude(),
+					useCurrentLocation ? currentStartLongitude : start.getLongitude(),
+					latitude,
+					longitude);
 			return new MemberTransitResponse(
 				member.getUserId(),
 				user.getNickname(),
-				start == null ? null : start.getName(),
+				useCurrentLocation ? "현재 위치" : start == null ? null : start.getName(),
 				options
 			);
 		}).toList();
+	}
+
+	@Transactional
+	public void deleteGroup(Long groupId, Long userId) {
+		GroupRoom room = requireGroup(groupId);
+		requireMember(groupId, userId);
+		if (!room.getHostUserId().equals(userId)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "그룹은 그룹장만 삭제할 수 있습니다.");
+		}
+		List<Long> memberIds = memberRepository.findAllByGroupIdOrderById(groupId).stream()
+			.map(GroupMember::getId)
+			.toList();
+		locationRepository.deleteAllByMemberIdIn(memberIds);
+		memberRepository.deleteAllByGroupId(groupId);
+		meetingRepository.deleteByGroupId(groupId);
+		groupRepository.delete(room);
+		liveLocationRegistry.removeByGroupId(groupId);
+		userRepository.deleteOrphanedUsers();
 	}
 
 	@Transactional

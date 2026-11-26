@@ -18,16 +18,20 @@ import java.util.List;
 
 @Service
 public class OdsayTransitService {
+	private static final System.Logger LOGGER = System.getLogger(OdsayTransitService.class.getName());
 	private static final String ROUTE_API = "https://api.odsay.com/v1/api/searchPubTransPathT";
 	private static final String LOAD_LANE_API = "https://api.odsay.com/v1/api/loadLane";
 
 	private final RestClient restClient = RestClient.create();
 	private final String apiKey;
+	private final OsmTransitGeometryService osmTransitGeometryService;
 
 	public OdsayTransitService(
-		@Value("${app.odsay.api-key:}") String apiKey
+		@Value("${app.odsay.api-key:}") String apiKey,
+		OsmTransitGeometryService osmTransitGeometryService
 	) {
 		this.apiKey = apiKey;
+		this.osmTransitGeometryService = osmTransitGeometryService;
 	}
 
 	public List<TransitOptionResponse> routes(
@@ -65,14 +69,14 @@ public class OdsayTransitService {
 		List<TransitOptionResponse> options = new ArrayList<>();
 		JsonNode paths = result.path("path");
 		if (paths.isArray()) {
-			for (JsonNode path : paths) {
+			if (!paths.isEmpty()) {
 				options.add(toOption(
-					path, options.isEmpty(), startLatitude, startLongitude, endLatitude, endLongitude));
+					paths.get(0), true, startLatitude, startLongitude, endLatitude, endLongitude));
 			}
 		} else if (paths.isObject()) {
 			options.add(toOption(paths, true, startLatitude, startLongitude, endLatitude, endLongitude));
 		}
-		return options.stream().limit(3).toList();
+		return List.copyOf(options);
 	}
 
 	private TransitOptionResponse toOption(
@@ -84,8 +88,7 @@ public class OdsayTransitService {
 		double endLongitude
 	) {
 		JsonNode info = path.path("info");
-		int transferCount = Math.max(0,
-			number(info, "busTransitCount") + number(info, "subwayTransitCount") - 1);
+		int transferCount = transferCount(path);
 		List<TransitLegResponse> legs = new ArrayList<>();
 		JsonNode subPaths = path.path("subPath");
 		if (subPaths.isArray()) {
@@ -93,7 +96,7 @@ public class OdsayTransitService {
 		}
 		return new TransitOptionResponse(
 			number(info, "totalTime"),
-			number(info, "payment"),
+			info.path("payment").isMissingNode() ? number(info, "totalPayment") : number(info, "payment"),
 			transferCount,
 			number(info, "totalWalk"),
 			legs,
@@ -117,30 +120,64 @@ public class OdsayTransitService {
 		double baseLatitude = 0;
 		if (!mapObject.isBlank()) {
 			String[] baseCoordinates = mapObject.split("@", 2)[0].split(":", 2);
+			boolean validMapObject = false;
 			if (baseCoordinates.length == 2) {
 				try {
 					baseLongitude = Double.parseDouble(baseCoordinates[0]);
 					baseLatitude = Double.parseDouble(baseCoordinates[1]);
+					validMapObject = Double.isFinite(baseLongitude) && Double.isFinite(baseLatitude)
+						&& baseLongitude >= -180 && baseLongitude <= 180
+						&& baseLatitude >= -90 && baseLatitude <= 90;
 				} catch (NumberFormatException exception) {
-					throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay 노선 좌표 기준점을 해석하지 못했습니다.");
+					LOGGER.log(System.Logger.Level.WARNING, "ODsay returned an unsupported map coordinate format; skipping its map line.");
 				}
 			}
-
-			URI uri = UriComponentsBuilder.fromUriString(LOAD_LANE_API)
-				.queryParam("mapObject", mapObject)
-				.queryParam("apiKey", apiKey)
-				.encode()
-				.build()
-				.toUri();
-			laneResponse = requestOdsay(uri, "ODsay 노선 좌표 조회 요청에 실패했습니다.");
-			JsonNode result = laneResponse.get("result");
-			if (result == null || result.isNull()) {
-				throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay에서 노선 좌표를 받지 못했습니다.");
+			if (!validMapObject) {
+				LOGGER.log(System.Logger.Level.WARNING, "ODsay returned an unsupported map object; skipping its map line.");
+			} else {
+				URI uri = UriComponentsBuilder.fromUriString(LOAD_LANE_API)
+					.queryParam("mapObject", mapObject)
+					.queryParam("apiKey", apiKey)
+					.encode()
+					.build()
+					.toUri();
+				try {
+					JsonNode response = requestOdsay(uri, "ODsay 노선 좌표 조회 요청에 실패했습니다.");
+					if (response.hasNonNull("result")) {
+						laneResponse = response;
+					} else {
+						LOGGER.log(System.Logger.Level.WARNING, "ODsay returned no map line geometry; keeping the transit directions.");
+					}
+				} catch (ApiException exception) {
+					LOGGER.log(System.Logger.Level.WARNING, "ODsay map line lookup failed; keeping the transit directions.", exception);
+				}
 			}
 		}
 
-		return parseMapLines(path, laneResponse, baseLongitude, baseLatitude,
-			startLatitude, startLongitude, endLatitude, endLongitude);
+		List<TransitMapLineResponse> lines = new ArrayList<>(parseMapLines(
+			path, laneResponse, baseLongitude, baseLatitude,
+			startLatitude, startLongitude, endLatitude, endLongitude));
+		lines.addAll(osmTransitGeometryService.routeLines(path));
+		return List.copyOf(lines);
+	}
+
+	static int transferCount(JsonNode path) {
+		int transitLegCount = 0;
+		for (JsonNode subPath : elements(path.path("subPath"))) {
+			int trafficType = number(subPath, "trafficType");
+			if (trafficType == 1 || trafficType == 2 || trafficType == 4
+				|| trafficType == 5 || trafficType == 6 || trafficType == 7) {
+				transitLegCount++;
+			}
+		}
+		if (transitLegCount == 0) {
+			JsonNode info = path.path("info");
+			if (!info.path("transitCount").isMissingNode()) {
+				return Math.max(0, number(info, "transitCount") - 1);
+			}
+			return Math.max(0, number(info, "busTransitCount") + number(info, "subwayTransitCount") - 1);
+		}
+		return Math.max(0, transitLegCount - 1);
 	}
 
 	static String toLaneMapObject(String mapObject) {
@@ -171,7 +208,7 @@ public class OdsayTransitService {
 						if (coordinate != null) points.add(coordinate);
 					}
 					if (points.size() > 1) {
-						lines.add(new TransitMapLineResponse(mode, false, points));
+						lines.add(new TransitMapLineResponse(mode, false, false, points));
 					}
 				}
 			}
@@ -194,7 +231,7 @@ public class OdsayTransitService {
 				end = new TransitCoordinateResponse(endLatitude, endLongitude);
 			}
 			if (start != null && end != null) {
-				lines.add(new TransitMapLineResponse("도보", true, List.of(start, end)));
+				lines.add(new TransitMapLineResponse("도보", true, false, List.of(start, end)));
 			}
 		}
 		return lines;
@@ -219,11 +256,29 @@ public class OdsayTransitService {
 			case 1 -> "지하철";
 			case 2 -> "버스";
 			case 3 -> "도보";
+			case 4 -> "기차";
+			case 5 -> "고속버스";
+			case 6 -> "시외버스";
+			case 7 -> "항공";
 			default -> "이동";
 		};
-		String routeName = subPath.path("lane").isArray() && !subPath.path("lane").isEmpty()
-			? text(subPath.path("lane").get(0), "name")
-			: "";
+		JsonNode lane = subPath.path("lane");
+		if (lane.isArray() && !lane.isEmpty()) lane = lane.get(0);
+		String routeName = text(lane, "name");
+		if (routeName.isBlank()) routeName = text(lane, "busNo");
+		if (routeName.isBlank() && trafficType == 4) {
+			routeName = switch (number(subPath, "trainType")) {
+				case 1 -> "KTX";
+				case 2 -> "새마을호";
+				case 3 -> "무궁화호";
+				case 4 -> "누리로";
+				case 5 -> "통근열차";
+				case 6 -> "ITX";
+				case 7 -> "ITX-청춘";
+				case 8 -> "SRT";
+				default -> "열차";
+			};
+		}
 		return new TransitLegResponse(
 			mode,
 			routeName,

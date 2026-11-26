@@ -6,13 +6,19 @@ import { today, type Place } from './meeting'
 import {
   confirmMeeting,
   createGroup as createGroupRequest,
+  deleteGroup as deleteGroupRequest,
+  getCurrentUser,
   getGroup,
   getGroups,
+  getGoogleLoginConfig,
   joinGroup as joinGroupRequest,
+  logoutGoogle,
   recordGroupActivity,
   setStartLocation,
+  startGoogleLogin,
   type ApiGroup,
   type ApiPlace,
+  type ApiUser,
 } from './api'
 
 type Tab = 'home' | 'group'
@@ -43,7 +49,7 @@ function fromApiPlace(place: ApiPlace): Place {
   return { name: place.name, lat: place.latitude, lng: place.longitude }
 }
 
-function fromApiGroup(group: ApiGroup, userIds: Record<string, number>): Group {
+function fromApiGroup(group: ApiGroup, userIds: Record<string, number>, isAuthenticated: boolean): Group {
   const id = String(group.id)
   const userId = group.currentUserId ?? userIds[id]
   const members = group.members.map((member, index) => ({
@@ -61,6 +67,7 @@ function fromApiGroup(group: ApiGroup, userIds: Record<string, number>): Group {
     id,
     inviteCode: group.inviteCode,
     apiUserId: userId,
+    isAuthenticated,
     ownIndex: ownIndex >= 0 ? ownIndex : undefined,
     name: group.name,
     emoji: '👥',
@@ -105,6 +112,10 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [initialIdentity] = useState(readUserIds)
   const [userIds, setUserIds] = useState(initialIdentity.ids)
+  const [currentUser, setCurrentUser] = useState<ApiUser | null>(null)
+  const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authBusy, setAuthBusy] = useState(false)
   const [groups, setGroups] = useState<Group[]>([])
   const [selectedId, setSelectedId] = useState<string>()
   const [mapOpen, setMapOpen] = useState(false)
@@ -114,6 +125,31 @@ export default function App() {
   const selected = groups.find((group) => group.id === selectedId)
   const selectedGroupId = selected?.id
   const selectedUserId = selected?.apiUserId
+
+  useEffect(() => {
+    let active = true
+    Promise.all([getCurrentUser(), getGoogleLoginConfig()])
+      .then(([user, config]) => {
+        if (!active) return
+        setCurrentUser(user)
+        setGoogleLoginEnabled(config.enabled)
+      })
+      .catch((error: unknown) => {
+        if (active) setApiError(error instanceof Error ? error.message : '로그인 상태를 확인하지 못했습니다.')
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false)
+      })
+
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('login') === 'failed') {
+      setApiError('Google 로그인에 실패했습니다. OAuth 설정과 승인된 리디렉션 URI를 확인해 주세요.')
+      url.searchParams.delete('login')
+      window.history.replaceState(null, '', url)
+    }
+
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (tab !== 'group' || !selectedGroupId || !selectedUserId) return
@@ -155,7 +191,7 @@ export default function App() {
       getGroups()
         .then((response) => {
           if (active) {
-            setGroups(response.map((group) => fromApiGroup(group, userIds)))
+            setGroups(response.map((group) => fromApiGroup(group, userIds, Boolean(currentUser))))
             setApiError('')
           }
         })
@@ -173,27 +209,27 @@ export default function App() {
       active = false
       window.clearInterval(intervalId)
     }
-  }, [userIds])
+  }, [userIds, currentUser?.id])
 
   async function createGroup(name: string, nickname: string) {
     const response = await createGroupRequest(name, nickname)
     if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
     const id = String(response.id)
-    const nextUserIds = { ...userIds, [id]: response.currentUserId }
-    setUserIds(nextUserIds)
-    const group = fromApiGroup(response, nextUserIds)
+    const nextUserIds = currentUser ? userIds : { ...userIds, [id]: response.currentUserId }
+    if (!currentUser) setUserIds(nextUserIds)
+    const group = fromApiGroup(response, nextUserIds, Boolean(currentUser))
     setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
     setApiError('')
     return group
   }
 
-  async function joinGroup(inviteCode: string, nickname: string, startPlaceId: string) {
-    const response = await joinGroupRequest(inviteCode, nickname, startPlaceId)
+  async function joinGroup(inviteCode: string, nickname: string, start: Place) {
+    const response = await joinGroupRequest(inviteCode, nickname, start)
     if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
     const id = String(response.id)
-    const nextUserIds = { ...userIds, [id]: response.currentUserId }
-    setUserIds(nextUserIds)
-    const group = fromApiGroup(response, nextUserIds)
+    const nextUserIds = currentUser ? userIds : { ...userIds, [id]: response.currentUserId }
+    if (!currentUser) setUserIds(nextUserIds)
+    const group = fromApiGroup(response, nextUserIds, Boolean(currentUser))
     setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
     setApiError('')
     return group
@@ -205,9 +241,9 @@ export default function App() {
       throw new Error('현재 멤버 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
     }
     await setStartLocation(group.id, group.apiUserId, ownMember.start)
-    const response = await getGroup(group.id)
+    const response = await getGroup(group.id, group.apiUserId)
     setGroups((current) => current.map((item) =>
-      item.id === group.id ? fromApiGroup(response, userIds) : item))
+      item.id === group.id ? fromApiGroup(response, userIds, Boolean(currentUser)) : item))
     setApiError('')
   }
 
@@ -220,10 +256,47 @@ export default function App() {
     if (!selected) return
     if (!selected.apiUserId) throw new Error('현재 사용자 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
     await confirmMeeting(selected.id, selected.apiUserId, place, today())
-    const response = await getGroup(selected.id)
+    const response = await getGroup(selected.id, selected.apiUserId)
     setGroups((current) => current.map((item) =>
-      item.id === selected.id ? fromApiGroup(response, userIds) : item))
+      item.id === selected.id ? fromApiGroup(response, userIds, Boolean(currentUser)) : item))
     setApiError('')
+  }
+
+  async function removeGroup(id: string) {
+    await deleteGroupRequest(id)
+    setGroups((current) => current.filter((group) => group.id !== id))
+    setSelectedId(undefined)
+    setMapOpen(false)
+    setApiError('')
+  }
+
+  async function signOut() {
+    setAuthBusy(true)
+    try {
+      await logoutGoogle()
+      setCurrentUser(null)
+      setSelectedId(undefined)
+      setMapOpen(false)
+      setTab('home')
+      setApiError('')
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : '로그아웃하지 못했습니다.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function changeMapStartLocation(place: Place) {
+    if (!selected || selected.ownIndex === undefined) {
+      throw new Error('현재 그룹 멤버 정보를 찾을 수 없습니다.')
+    }
+    const updatedGroup = {
+      ...selected,
+      members: selected.members.map((member, index) => index === selected.ownIndex
+        ? { ...member, start: place, locationSet: true }
+        : member),
+    }
+    await changeGroup(updatedGroup)
   }
 
   function navigate(next: Tab) {
@@ -310,7 +383,17 @@ export default function App() {
           {storageError && <p role="alert">이 브라우저에 사용자 정보를 저장할 수 없어요. 새로고침하면 내 그룹을 다시 찾지 못할 수 있습니다.</p>}
           {apiError && <p role="alert" className="m-4 rounded-xl bg-[#FFF0F5] p-3 text-sm text-[#A95774]">{apiError}</p>}
           {loadingGroups && groups.length === 0 && <p role="status" className="p-5 text-sm text-[#6D5260]">서버에서 그룹을 불러오는 중...</p>}
-          {tab === 'home' && <HomeScreen onNavigate={navigate} groups={groups} onOpenGroup={openGroup} />}
+          {tab === 'home' && <HomeScreen
+            onNavigate={navigate}
+            groups={groups}
+            onOpenGroup={openGroup}
+            currentUser={currentUser}
+            authLoading={authLoading}
+            googleLoginEnabled={googleLoginEnabled}
+            authBusy={authBusy}
+            onGoogleLogin={startGoogleLogin}
+            onGoogleLogout={() => { void signOut() }}
+          />}
           {tab === 'group' && <>
             <div hidden={mapOpen} style={{ height: '100%' }}>
               <GroupScreen
@@ -321,13 +404,22 @@ export default function App() {
                 onCreateGroup={createGroup}
                 onJoinGroup={joinGroup}
                 onOpenMap={() => setMapOpen(true)}
+                onDeleteGroup={removeGroup}
+                accountNickname={currentUser?.nickname}
               />
             </div>
             {mapOpen && selected && <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
               <button type="button" onClick={() => setMapOpen(false)} style={{
                 textAlign: 'left', padding: '12px 20px', background: '#FFF9FB', color: '#6D5260', fontWeight: 700,
               }}>← {selected.name} 그룹으로 돌아가기</button>
-              <div style={{ flex: 1, minHeight: 0 }}><MapScreen group={selected} onConfirm={confirmPlace} /></div>
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <MapScreen
+                  key={selected.id}
+                  group={selected}
+                  onConfirm={confirmPlace}
+                  onChangeStartLocation={changeMapStartLocation}
+                />
+              </div>
             </div>}
           </>}
         </main>

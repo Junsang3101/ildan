@@ -1,5 +1,6 @@
-import { places, type Place } from '../meeting'
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { searchKakaoAddresses, searchKakaoPlaces } from '../kakaoMaps'
+import type { Place } from '../meeting'
 
 export interface Member {
   name: string
@@ -14,6 +15,7 @@ export interface Member {
 export interface Group {
   ownIndex?: number
   apiUserId?: number
+  isAuthenticated?: boolean
   inviteCode?: string
   meeting?: { place: Place; date: string }
   id: string
@@ -27,33 +29,42 @@ export interface Group {
 }
 
 export default function GroupScreen({
-  groups, selectedId, onSelect, onChange, onCreateGroup, onJoinGroup, onOpenMap,
+  groups, selectedId, onSelect, onChange, onCreateGroup, onJoinGroup, onOpenMap, onDeleteGroup, accountNickname,
 }: {
   groups: Group[]
   selectedId?: string
   onSelect: (id?: string) => void
   onChange: (group: Group) => Promise<void>
   onCreateGroup: (name: string, nickname: string) => Promise<Group>
-  onJoinGroup: (inviteCode: string, nickname: string, startPlaceId: string) => Promise<Group>
+  onJoinGroup: (inviteCode: string, nickname: string, start: Place) => Promise<Group>
   onOpenMap: () => void
+  onDeleteGroup: (id: string) => Promise<void>
+  accountNickname?: string
 }) {
   const selectedGroup = groups.find((group) => group.id === selectedId)
-  const [nickname, setNickname] = useState('')
+  const [nickname, setNickname] = useState(accountNickname ?? '')
 
   const dialog = useRef<HTMLDialogElement>(null)
   const [roomName, setRoomName] = useState('')
   const [message, setMessage] = useState('')
   const [joinOpen, setJoinOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState('')
-  const [joinNickname, setJoinNickname] = useState('')
-  const [joinStart, setJoinStart] = useState('')
+  const [joinNickname, setJoinNickname] = useState(accountNickname ?? '')
+  const [joinStart, setJoinStart] = useState<Place>()
   const [joinMessage, setJoinMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (accountNickname) {
+      setNickname(accountNickname)
+      setJoinNickname(accountNickname)
+    }
+  }, [accountNickname])
 
   async function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = joinNickname.trim()
-    if (!name || !joinStart) { setJoinMessage('닉네임과 출발지를 입력해 주세요.'); return }
+    if (!name || !joinStart) { setJoinMessage('닉네임과 검색 결과에서 출발지를 선택해 주세요.'); return }
     setSubmitting(true)
     setJoinMessage('')
     try {
@@ -61,7 +72,7 @@ export default function GroupScreen({
       setJoinOpen(false)
       setInviteCode('')
       setJoinNickname('')
-      setJoinStart('')
+      setJoinStart(undefined)
       onSelect(group.id)
     } catch (error) {
       setJoinMessage(error instanceof Error ? error.message : '그룹 가입에 실패했습니다.')
@@ -91,7 +102,14 @@ export default function GroupScreen({
   }
 
   if (selectedGroup) {
-    return <GroupDetail key={selectedGroup.id} group={selectedGroup} onBack={() => onSelect()} onOpenMap={onOpenMap} onChange={onChange} />
+    return <GroupDetail
+      key={selectedGroup.id}
+      group={selectedGroup}
+      onBack={() => onSelect()}
+      onOpenMap={onOpenMap}
+      onChange={onChange}
+      onDeleteGroup={onDeleteGroup}
+    />
   }
 
   return (
@@ -159,10 +177,7 @@ export default function GroupScreen({
         {joinOpen && <form onSubmit={handleJoin} className="flex flex-col gap-2 rounded-2xl border border-[#F1D9E3] bg-white p-4">
           <label className="flex flex-col gap-1">초대 코드 <input required value={inviteCode} onChange={(event) => setInviteCode(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2" /></label>
           <label className="flex flex-col gap-1">가입 닉네임 <input required maxLength={4} value={joinNickname} onChange={(event) => setJoinNickname(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2" /></label>
-          <label className="flex flex-col gap-1">출발지 <select required value={joinStart} onChange={(event) => setJoinStart(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2">
-            <option value="">출발지 선택</option>
-            {places.map((place) => <option key={place.name}>{place.name}</option>)}
-          </select></label>
+          <LocationPicker label="출발지 검색" value={joinStart} onSelect={setJoinStart} />
           {joinMessage && <p role="alert" className="text-sm text-[#A95774]">{joinMessage}</p>}
           <button type="submit" disabled={submitting} className="rounded-xl bg-[#F3AFC2] px-4 py-2 font-bold disabled:opacity-50">{submitting ? '가입 중…' : '가입하기'}</button>
         </form>}
@@ -275,16 +290,164 @@ function GroupCard({ group, onClick }: { group: Group; onClick: () => void }) {
   )
 }
 
-function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onBack: () => void; onOpenMap: () => void; onChange: (group: Group) => Promise<void> }) {
+function LocationPicker({
+  label,
+  value,
+  onSelect,
+}: {
+  label: string
+  value?: Place
+  onSelect: (place?: Place) => void
+}) {
+  const apiKey = import.meta.env.VITE_KAKAO_MAP_APP_KEY?.trim() ?? ''
+  const [query, setQuery] = useState(value?.name ?? '')
+  const [results, setResults] = useState<Place[]>([])
+  const [loading, setLoading] = useState(false)
+  const [loadingLocation, setLoadingLocation] = useState(false)
+  const [error, setError] = useState('')
+
+  async function search(mode: 'place' | 'address') {
+    const keyword = query.trim()
+    if (keyword.length < 2) {
+      setError('장소나 주소를 두 글자 이상 입력해 주세요.')
+      return
+    }
+    if (!apiKey) {
+      setError('저장소 루트 .env에 VITE_KAKAO_MAP_APP_KEY를 설정해 주세요.')
+      return
+    }
+    setLoading(true)
+    setError('')
+    try {
+      const places = mode === 'place'
+        ? (await searchKakaoPlaces(apiKey, keyword)).map((place) => ({
+          name: place.place_name,
+          lat: Number(place.y),
+          lng: Number(place.x),
+          address: place.road_address_name || place.address_name,
+        }))
+        : (await searchKakaoAddresses(apiKey, keyword)).map((address) => ({
+          name: address.road_address?.address_name || address.address_name,
+          lat: Number(address.y),
+          lng: Number(address.x),
+          address: address.address?.address_name,
+        }))
+      const validPlaces = places.filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
+      setResults(validPlaces)
+      if (!validPlaces.length) setError('검색 결과가 없습니다. 다른 검색어를 입력해 주세요.')
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : '장소 검색에 실패했습니다.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      setError('이 브라우저에서는 현재 위치를 사용할 수 없습니다.')
+      return
+    }
+    setLoadingLocation(true)
+    setError('')
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const place = {
+          name: '현재 위치',
+          lat: coords.latitude,
+          lng: coords.longitude,
+        }
+        onSelect(place)
+        setQuery(place.name)
+        setResults([])
+        setLoadingLocation(false)
+      },
+      (locationError) => {
+        setError(locationError.code === locationError.PERMISSION_DENIED
+          ? '현재 위치 권한이 거부됐습니다. 브라우저 사이트 설정에서 위치 권한을 허용해 주세요.'
+          : locationError.code === locationError.TIMEOUT
+            ? '현재 위치를 가져오는 데 시간이 너무 오래 걸렸습니다. 다시 시도해 주세요.'
+            : '현재 위치를 확인할 수 없습니다. 위치 서비스와 브라우저 권한을 확인해 주세요.')
+        setLoadingLocation(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    )
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <label className="flex flex-col gap-1">
+        {label}
+        <div className="flex gap-2">
+          <input
+            required
+            value={query}
+            placeholder="학교·집 주소, 역, 터미널 검색"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void search('place')
+              }
+            }}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setResults([])
+              onSelect(undefined)
+            }}
+            className="min-w-0 flex-1 rounded-xl border border-[#F1D9E3] px-3 py-2"
+          />
+          <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search('place') }}
+            className="rounded-xl border border-[#F1D9E3] px-3 py-2 disabled:opacity-50">
+            장소
+          </button>
+          <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search('address') }}
+            className="rounded-xl border border-[#F1D9E3] px-3 py-2 disabled:opacity-50">
+            주소
+          </button>
+        </div>
+      </label>
+      <button type="button" disabled={loadingLocation} onClick={useCurrentLocation}
+        className="self-start rounded-xl bg-[#FFF0F5] px-3 py-2 text-sm text-[#A95774] disabled:opacity-50">
+        {loadingLocation ? '위치 확인 중…' : '📍 현재 위치 사용'}
+      </button>
+      {value && <p className="text-xs text-[#A95774]">선택됨: {value.name}</p>}
+      {error && <p role="status" className="text-xs text-[#A95774]">{error}</p>}
+      {results.length > 0 && <ul className="max-h-40 overflow-auto rounded-xl border border-[#F1D9E3]">
+        {results.map((place) => <li key={`${place.name}-${place.lat}-${place.lng}`}>
+          <button type="button" onClick={() => {
+            onSelect(place)
+            setQuery(place.name)
+            setResults([])
+            setError('')
+          }} className="w-full border-b border-[#FFF0F5] px-3 py-2 text-left last:border-0">
+            <span className="block text-sm font-semibold">{place.name}</span>
+            {place.address && <span className="block text-xs text-[#A48695]">{place.address}</span>}
+          </button>
+        </li>)}
+      </ul>}
+    </div>
+  )
+}
+
+function GroupDetail({
+  group, onBack, onOpenMap, onChange, onDeleteGroup,
+}: {
+  group: Group
+  onBack: () => void
+  onOpenMap: () => void
+  onChange: (group: Group) => Promise<void>
+  onDeleteGroup: (id: string) => Promise<void>
+}) {
   const ownIndex = group.ownIndex
   const ownMember = ownIndex === undefined ? undefined : group.members[ownIndex]
   const location = ownMember?.start?.name ?? ''
   const canEditLocation = group.apiUserId !== undefined && ownIndex !== undefined
-  const [draft, setDraft] = useState('')
+  const [draftStart, setDraftStart] = useState<Place>()
   const [editingLocation, setEditingLocation] = useState(false)
   const [showInvite, setShowInvite] = useState(false)
   const [savingLocation, setSavingLocation] = useState(false)
   const [locationError, setLocationError] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [deleting, setDeleting] = useState(false)
   const isFull = group.memberCount >= group.maxMembers
 
   async function saveStart(start: Place) {
@@ -439,19 +602,12 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
         {editingLocation && (
           <form className="mb-4 flex flex-wrap gap-2" onSubmit={(event) => {
             event.preventDefault()
-            const start = places.find((place) => place.name === draft)
-            if (!start) return
-            void saveStart(start)
+            if (!draftStart) return
+            void saveStart(draftStart)
           }}>
-            <label className="flex w-full flex-col gap-2">
-              내 출발지
-              <select autoFocus required value={draft} onChange={(event) => setDraft(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2">
-                <option value="">출발지 선택</option>
-                {places.map((place) => <option key={place.name}>{place.name}</option>)}
-              </select>
-            </label>
+            <LocationPicker label="내 출발지 검색" value={draftStart} onSelect={setDraftStart} />
             {locationError && <p role="alert" className="w-full text-sm text-[#A95774]">{locationError}</p>}
-            <button type="submit" disabled={!draft.trim() || savingLocation} className="rounded-xl bg-[#F3AFC2] px-4 py-2 disabled:opacity-50">{savingLocation ? '저장 중…' : '적용'}</button>
+            <button type="submit" disabled={!draftStart || savingLocation} className="rounded-xl bg-[#F3AFC2] px-4 py-2 disabled:opacity-50">{savingLocation ? '저장 중…' : '적용'}</button>
             <button type="button" onClick={() => setEditingLocation(false)} className="rounded-xl border border-[#F1D9E3] px-4 py-2">취소</button>
           </form>
         )}
@@ -459,7 +615,7 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
         {/* Action buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <button type="button" disabled={!canEditLocation} onClick={() => {
-            setDraft(location)
+            setDraftStart(ownMember?.start)
             setEditingLocation(true)
           }} style={{
             width: '100%', padding: '14px', borderRadius: 14,
@@ -479,7 +635,27 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
           }}>
             🗺 그룹 위치 확인
           </button>
-
+          {group.isAuthenticated && ownMember?.role === '그룹장' && <button
+            type="button"
+            disabled={deleting}
+            onClick={async () => {
+              if (!window.confirm('이 그룹과 그룹의 약속 정보를 삭제할까요?')) return
+              setDeleting(true)
+              setDeleteError('')
+              try {
+                await onDeleteGroup(group.id)
+                onBack()
+              } catch (error) {
+                setDeleteError(error instanceof Error ? error.message : '그룹 삭제에 실패했습니다.')
+              } finally {
+                setDeleting(false)
+              }
+            }}
+            className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-bold text-red-600 disabled:opacity-50"
+          >
+            {deleting ? '삭제 중...' : '그룹 삭제'}
+          </button>}
+          {deleteError && <p role="alert" className="text-sm text-red-600">{deleteError}</p>}
         </div>
       </div>
     </div>

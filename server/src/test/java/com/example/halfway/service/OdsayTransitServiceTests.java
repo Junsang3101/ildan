@@ -15,11 +15,76 @@ class OdsayTransitServiceTests {
 
 	@Test
 	void reportsMissingApiKeyWithoutCallingProvider() {
-		OdsayTransitService service = new OdsayTransitService("");
+		OdsayTransitService service = new OdsayTransitService("", new OsmTransitGeometryService());
 
 		assertThatThrownBy(() -> service.routes(37.5665, 126.978, 37.4979, 127.0276))
 			.isInstanceOfSatisfying(ApiException.class, exception ->
 				assertThat(exception.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+	}
+
+	@Test
+	void findsConnectedOsmRailwayGeometryBetweenTrainStations() throws Exception {
+		JsonNode osmResponse = jsonMapper.readTree("""
+			{"elements":[
+			  {"type":"way","nodes":[1,2],"geometry":[
+			    {"lat":36.6,"lon":127.3},{"lat":36.61,"lon":127.31}
+			  ]},
+			  {"type":"way","nodes":[2,3],"geometry":[
+			    {"lat":36.61,"lon":127.31},{"lat":36.62,"lon":127.32}
+			  ]}
+			]}
+			""");
+
+		var lines = OsmTransitGeometryService.findRouteLine(osmResponse,
+			new TransitCoordinateResponse(36.6, 127.3),
+			new TransitCoordinateResponse(36.62, 127.32), "기차");
+
+		assertThat(lines).hasSize(1);
+		assertThat(lines.get(0).mode()).isEqualTo("기차");
+		assertThat(lines.get(0).approximate()).isTrue();
+		assertThat(lines.get(0).points()).containsExactly(
+			new TransitCoordinateResponse(36.6, 127.3),
+			new TransitCoordinateResponse(36.61, 127.31),
+			new TransitCoordinateResponse(36.62, 127.32));
+	}
+
+	@Test
+	void labelsOsmIntercityBusGeometryAsApproximate() throws Exception {
+		JsonNode osmResponse = jsonMapper.readTree("""
+			{"elements":[
+			  {"type":"way","nodes":[1,2],"geometry":[
+			    {"lat":36.6,"lon":127.3},{"lat":36.61,"lon":127.31}
+			  ]},
+			  {"type":"way","nodes":[2,3],"geometry":[
+			    {"lat":36.61,"lon":127.31},{"lat":36.62,"lon":127.32}
+			  ]}
+			]}
+			""");
+
+		var lines = OsmTransitGeometryService.findRouteLine(osmResponse,
+			new TransitCoordinateResponse(36.6, 127.3),
+			new TransitCoordinateResponse(36.62, 127.32), "시외버스");
+
+		assertThat(lines).hasSize(1);
+		assertThat(lines.get(0).mode()).isEqualTo("시외버스");
+		assertThat(lines.get(0).approximate()).isTrue();
+	}
+
+	@Test
+	void returnsNoRailLineWhenOsmRailwaysDoNotConnectTheStations() throws Exception {
+		JsonNode osmResponse = jsonMapper.readTree("""
+			{"elements":[
+			  {"type":"way","nodes":[1,2],"geometry":[
+			    {"lat":36.6,"lon":127.3},{"lat":36.61,"lon":127.31}
+			  ]}
+			]}
+			""");
+
+		var lines = OsmTransitGeometryService.findRouteLine(osmResponse,
+			new TransitCoordinateResponse(36.6, 127.3),
+			new TransitCoordinateResponse(37.0, 128.0), "시외버스");
+
+		assertThat(lines).isEmpty();
 	}
 
 	@Test
@@ -42,6 +107,7 @@ class OdsayTransitServiceTests {
 		assertThat(lines).hasSize(3);
 		assertThat(lines.get(0).mode()).isEqualTo("버스");
 		assertThat(lines.get(0).walking()).isFalse();
+		assertThat(lines.get(0).approximate()).isFalse();
 		assertThat(lines.get(0).points()).containsExactly(
 			new TransitCoordinateResponse(37.002, 127.001),
 			new TransitCoordinateResponse(37.004, 127.003));
@@ -53,5 +119,28 @@ class OdsayTransitServiceTests {
 		assertThat(lines.get(2).points()).containsExactly(
 			new TransitCoordinateResponse(37.51, 127.0),
 			new TransitCoordinateResponse(37.52, 127.02));
+	}
+
+	@Test
+	void countsTransfersAcrossAllTransitModesAndIgnoresWalking() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2},
+			  {"trafficType":3},
+			  {"trafficType":4},
+			  {"trafficType":6}
+			]}
+			""");
+
+		assertThat(OdsayTransitService.transferCount(path)).isEqualTo(2);
+	}
+
+	@Test
+	void fallsBackToOdsayTransferCountWhenLegDetailsAreMissing() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"info":{"transitCount":4}}
+			""");
+
+		assertThat(OdsayTransitService.transferCount(path)).isEqualTo(3);
 	}
 }

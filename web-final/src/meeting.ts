@@ -1,4 +1,11 @@
-export const places = [
+export interface Place {
+  name: string
+  lat: number
+  lng: number
+  address?: string
+}
+
+export const places: Place[] = [
   ['홍대입구역',37.557,126.925], ['합정역',37.55,126.914], ['서울역',37.555,126.971],
   ['용산역',37.53,126.965], ['강남역',37.498,127.028], ['잠실역',37.513,127.101],
   ['수원역',37.266,127.001], ['광명역',37.417,126.884], ['안양역',37.402,126.922],
@@ -10,8 +17,6 @@ export const places = [
   ['부산역',35.115,129.042], ['서면역',35.158,129.059], ['해운대역',35.164,129.158],
   ['광주송정역',35.137,126.791], ['전주역',35.849,127.162], ['익산역',35.941,126.946],
 ].map(([name, lat, lng]) => ({ name: String(name), lat: Number(lat), lng: Number(lng) }))
-
-export type Place = (typeof places)[number]
 export const matches = (query: string) => places.filter((place) => place.name.includes(query.trim()))
 export const today = (date = new Date()) => date.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' })
 

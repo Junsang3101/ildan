@@ -17,9 +17,15 @@ cd E:\git_repo\ildan\server
 
 Spring은 `server/src/main/resources/application.properties`에서 저장소 루트 `.env`를 읽고, Vite도 저장소 루트를 환경변수 디렉터리로 사용합니다. `.env`는 Git에서 제외되며, 공유할 설정 형식은 루트 `.env.example`에 기록합니다. Windows 환경변수는 `.env` 값보다 우선합니다. 현재 앱은 JPA `ddl-auto=update`를 사용해 엔티티 변경을 기존 DB에 반영합니다.
 
-현재 로그인 기능이 없어 모든 방을 비로그인 방으로 취급합니다. 그룹 상세 화면을 보는 동안 30초마다 접속 상태를 기록하고, 마지막 활동 후 10분이 지나면 서버가 1분 간격으로 방과 멤버·출발지·약속 및 연결되지 않은 익명 사용자 데이터를 정리합니다. 기존 방은 마지막 활동 기록이 없으면 생성 시각을 기준으로 정리합니다.
+Google OAuth 로그인을 설정하면 `users` 테이블에 Google 고유 식별자와 이메일이 저장되고, 로그인 사용자가 생성하거나 가입한 그룹은 해당 계정에 연결됩니다. 기존 게스트 그룹은 계정에 자동 연결하지 않습니다. Google 계정이 포함된 그룹은 10분 비활성 자동 정리에서 제외하며, 그룹 삭제 API는 그룹장만 사용할 수 있고 계정 레코드는 보존합니다. 게스트 기능은 계속 사용할 수 있으며, Google 계정 요청은 세션 사용자로 처리하고 변경 요청은 CSRF 토큰으로 보호합니다.
 
-대중교통 경로는 서버가 `ODSAY_API_KEY`로 ODsay 경로 검색과 노선 그래픽 API를 호출합니다. 지도에는 각 멤버의 추천 경로를 실선으로, 출발지·도착지에서 정류장까지의 도보 구간을 점선으로 표시합니다. 키를 설정하거나 변경한 뒤에는 Spring 서버를 재시작하세요. 경로 검색과 노선 그래픽 요청이 멤버별로 발생하므로 ODsay 앱의 요금제와 호출 한도를 확인하세요.
+Google 로그인을 설정하려면 Google Cloud Console에서 웹 OAuth 클라이언트를 만들고 루트 `.env`에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정하세요. 승인된 리디렉션 URI에는 `http://localhost:8080/login/oauth2/code/google`을 등록해야 합니다. Google OAuth 동의 화면이 테스트 상태라면 로그인할 Google 계정도 테스트 사용자로 추가하세요. 설정 후 백엔드와 프론트엔드를 재시작하면 홈 화면의 Google 로그인 버튼이 활성화됩니다. 로그인 상태는 `/api/v1/auth/me`, 설정 상태는 `/api/v1/auth/config`에서 확인할 수 있습니다. 이 환경에는 OAuth 클라이언트 자격 증명이 없어 실제 Google 계정 로그인을 완료할 수 없습니다.
+
+그룹 상세 화면을 보는 동안 30초마다 접속 상태를 기록하고, 마지막 활동 후 10분이 지나면 서버가 1분 간격으로 비활성 게스트 그룹과 멤버·출발지·약속 및 연결되지 않은 게스트 사용자 데이터를 정리합니다. 기존 방은 마지막 활동 기록이 없으면 생성 시각을 기준으로 정리합니다.
+
+대중교통 경로는 서버가 `ODSAY_API_KEY`로 ODsay 경로 검색과 노선 그래픽 API를 호출합니다. 경로 검색 결과 중 첫 번째 추천 경로만 사용하며 지도에는 해당 경로와 도보 구간을 표시합니다. 검색 응답에 여러 후보가 있어도 후보별로 API를 재호출하지 않습니다. 대신 멤버마다 한 번의 경로 검색과 지도 선형 조회가 각각 발생할 수 있고, 핀을 옮길 때마다 새 조회가 필요합니다. ODsay가 제공하는 도시 간 결과에는 기차·고속/시외버스 등이 포함될 수 있습니다. OSM Overpass 공개 서비스에서 기차 선로 및 버스 도로망을 구간별로 조회해 OSM 네트워크 상의 최단 연결선을 그립니다. 이는 실제 열차/버스 운행경로가 아닌 근사선이며, 지도에서 점선과 안내문으로 구분합니다. 동일 구간은 서버 메모리에 캐시합니다. 따라서 새 구간을 조회할 때 서버의 인터넷 연결이 필요하며 OSM API 키는 필요하지 않습니다. OSM 조회가 실패해도 경로 시간·요금·환승 정보는 반환됩니다. 지도에는 `© OpenStreetMap contributors` 출처를 표시합니다. OSM 데이터는 Open Database License (ODbL)에 따라 제공됩니다. 환승 수는 도보를 제외한 ODsay 경로 구간 수를 기준으로 계산합니다. ODsay 안내에 따라 도시 간 경로의 출발·도착 터미널까지 연결하는 도시 내 경로를 추가 조회해야 할 수 있습니다. 키를 설정하거나 변경한 뒤에는 Spring 서버를 재시작하세요.
+
+Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치가 그룹 멤버에게 표시됩니다. 좌표는 서버 메모리에만 보관하고 90초 동안 갱신되지 않으면 자동 만료하며, 공유를 끄거나 지도 화면을 나가면 삭제를 요청합니다. 브라우저가 30초 간격으로 위치를 갱신하고, 다른 멤버의 지도는 15초 간격으로 공유 위치를 확인합니다. 서버 재시작 시 메모리의 공유 위치는 사라집니다.
 
 테스트:
 
@@ -35,13 +41,21 @@ Spring은 `server/src/main/resources/application.properties`에서 저장소 루
 
 | Method | Path | 기능 |
 |---|---|---|
+| `GET` | `/api/v1/auth/config` | Google 로그인 설정 여부 |
+| `GET` | `/api/v1/auth/me` | 현재 로그인 계정 조회 (`204`는 게스트 상태) |
+| `GET` | `/api/v1/auth/csrf` | 변경 요청용 CSRF 토큰 발급 |
+| `POST` | `/api/v1/auth/logout` | 로그아웃 |
 | `GET` | `/api/v1/groups?userId={userId}` | 그룹 목록. `userId` 생략 시 모든 그룹 |
 | `POST` | `/api/v1/groups` | 그룹 생성 및 방장 등록 |
 | `GET` | `/api/v1/groups/{groupId}` | 그룹과 멤버 조회 |
 | `POST` | `/api/v1/groups/join` | 초대 코드로 그룹 가입 |
+| `DELETE` | `/api/v1/groups/{groupId}` | 그룹장 전용 그룹 삭제 |
 | `PATCH` | `/api/v1/groups/{groupId}/members/me/start-location` | 현재 멤버의 출발지 변경 |
+| `PUT` | `/api/v1/groups/{groupId}/members/me/shared-location` | 현재 멤버의 임시 GPS 위치 공유 |
+| `DELETE` | `/api/v1/groups/{groupId}/members/me/shared-location` | 현재 멤버의 GPS 위치 공유 중단 |
+| `GET` | `/api/v1/groups/{groupId}/shared-locations` | 그룹 멤버의 공유 중인 GPS 위치 조회 |
 | `GET` | `/api/v1/groups/{groupId}/recommendations` | 멤버 출발지 기반 중간 장소 상위 5곳 |
-| `GET` | `/api/v1/groups/{groupId}/transit-routes?latitude={lat}&longitude={lng}` | 멤버별 ODsay 대중교통 경로 및 지도 노선 좌표 |
+| `GET` | `/api/v1/groups/{groupId}/transit-routes?latitude={lat}&longitude={lng}` | 멤버별 ODsay 경로 및 지도 선형. 선택적으로 `X-User-Id`, `startLatitude`, `startLongitude`를 보내면 해당 멤버의 현재 위치를 저장하지 않고 이번 경로의 출발지로만 사용 |
 | `PUT` | `/api/v1/groups/{groupId}/meeting` | 그룹 약속 장소와 날짜 확정 |
 | `GET` | `/api/v1/meetings?date=2026-11-18&userId={userId}` | 날짜별 약속 조회. `userId` 생략 시 전체 |
 | `GET` | `/api/v1/places?query=서울` | 샘플 장소 검색 |
@@ -64,7 +78,9 @@ Spring은 `server/src/main/resources/application.properties`에서 저장소 루
 {
   "inviteCode": "응답에서_받은_초대코드",
   "nickname": "재현",
-  "startPlaceId": "서울역"
+  "startName": "서울역",
+  "startLatitude": 37.555,
+  "startLongitude": 126.971
 }
 ```
 
@@ -90,8 +106,9 @@ Spring은 `server/src/main/resources/application.properties`에서 저장소 루
 - 장소 검색과 추천은 프런트엔드와 같은 30개 샘플 장소를 사용합니다. 추천 점수는 직선거리 평균에 멤버 간 최대·최소 거리 차이를 더합니다. 대중교통 경로와 노선 좌표는 ODsay 응답을 사용합니다.
 - 추천은 멤버가 2명 이상이고 모두 출발지를 설정한 경우에만 결과를 반환합니다.
 - 그룹 최대 인원은 6명이며, 초대 코드는 서버가 생성합니다.
-- `X-User-Id`는 임시 식별자일 뿐 인증 수단이 아닙니다. 현재 로그인, 인증/인가, HTTPS 설정이 없으며 `userId`를 지정하지 않은 목록/약속 조회는 모든 그룹 데이터가 노출될 수 있습니다. **로컬 과제·시연용이며 실제 배포 전에 로그인과 그룹 권한 검사를 추가해야 합니다.**
-- 웹 개발 서버에서 호출할 수 있도록 `localhost`/`127.0.0.1` 포트 8443, 5173의 CORS를 허용했습니다.
+- 게스트의 `X-User-Id`는 기존 동작 호환을 위한 임시 식별자이며 인증 수단이 아닙니다. Google 계정 요청은 서버 세션 ID를 사용하고, 계정 ID를 헤더로 위조해 게스트로 처리하는 것을 거부합니다. 그룹 GPS 공유는 Google 로그인 사용자만 사용할 수 있습니다.
+- 게스트 모드의 그룹·약속 조회는 기존 동작을 유지하므로 `userId`를 생략하면 모든 그룹 데이터가 노출될 수 있습니다. 실제 배포에서는 그룹 공개 범위, 게스트 권한, HTTPS 및 OAuth 허용 도메인을 추가로 검토해야 합니다.
+- 웹 개발 서버에서 세션 쿠키와 CSRF 토큰을 사용할 수 있도록 `localhost`/`127.0.0.1` 포트 8443, 5173의 CORS에 자격 증명과 CSRF 헤더를 허용했습니다.
 
 ## Git에 올리지 말아야 할 파일
 

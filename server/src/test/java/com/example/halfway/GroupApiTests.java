@@ -45,6 +45,16 @@ class GroupApiTests {
 	}
 
 	@Test
+	void exposesGoogleLoginConfigurationAndGuestSessionState() throws Exception {
+		mockMvc.perform(get("/api/v1/auth/config"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("\"enabled\"")));
+
+		mockMvc.perform(get("/api/v1/auth/me"))
+			.andExpect(status().isNoContent());
+	}
+
+	@Test
 	void redirectsRootToFrontend() throws Exception {
 		mockMvc.perform(get("/"))
 			.andExpect(status().is3xxRedirection())

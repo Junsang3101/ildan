@@ -6,9 +6,14 @@ import com.example.halfway.api.ApiDtos.GroupResponse;
 import com.example.halfway.api.ApiDtos.JoinGroupRequest;
 import com.example.halfway.api.ApiDtos.MeetingResponse;
 import com.example.halfway.api.ApiDtos.RecommendationResponse;
+import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
+import com.example.halfway.api.ApiDtos.SharedLocationResponse;
+import com.example.halfway.domain.AppUser;
 import com.example.halfway.repository.GroupRepository;
+import com.example.halfway.repository.UserRepository;
 import com.example.halfway.service.GroupService;
+import com.example.halfway.service.GoogleAccountService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,6 +34,12 @@ class GroupServiceTests {
 
 	@Autowired
 	private GroupRepository groupRepository;
+
+	@Autowired
+	private UserRepository userRepository;
+
+	@Autowired
+	private GoogleAccountService googleAccountService;
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
@@ -70,6 +81,55 @@ class GroupServiceTests {
 	}
 
 	@Test
+	void createsAccountGroupWithExistingGoogleUser() {
+		AppUser account = userRepository.saveAndFlush(
+			new AppUser("Google 사용자", "google-sub-" + System.nanoTime(), "user@example.com"));
+
+		GroupResponse group = groupService.create(
+			new CreateGroupRequest("계정 그룹", "무시되는 닉네임"), account.getId());
+
+		assertThat(group.currentUserId()).isEqualTo(account.getId());
+		assertThat(userRepository.findById(account.getId()).orElseThrow().getEmail())
+			.isEqualTo("user@example.com");
+		assertThat(groupService.list(account.getId())).extracting(GroupResponse::id)
+			.containsExactly(group.id());
+	}
+
+	@Test
+	void createsOneDatabaseUserForEachGoogleSubjectWithoutLinkingGuestUsers() {
+		AppUser guest = userRepository.saveAndFlush(new AppUser("같은 닉네임"));
+		String subject = "google-sub-" + System.nanoTime();
+
+		AppUser firstLogin = googleAccountService.findOrCreate(subject, "same@example.com", "같은 닉네임");
+		AppUser repeatedLogin = googleAccountService.findOrCreate(subject, "updated@example.com", "새 이름");
+
+		assertThat(firstLogin.getId()).isNotEqualTo(guest.getId());
+		assertThat(repeatedLogin.getId()).isEqualTo(firstLogin.getId());
+		assertThat(repeatedLogin.getGoogleSubject()).isEqualTo(subject);
+		assertThat(repeatedLogin.getEmail()).isEqualTo("same@example.com");
+	}
+
+	@Test
+	void onlyHostCanDeleteGroupAndGoogleAccountSurvivesDeletion() {
+		AppUser account = userRepository.saveAndFlush(
+			new AppUser("Google 사용자", "google-sub-" + System.nanoTime(), "owner@example.com"));
+		GroupResponse created = groupService.create(new CreateGroupRequest("삭제 권한", "무시"), account.getId());
+		GroupResponse joined = groupService.join(
+			new JoinGroupRequest(created.inviteCode(), "게스트", "서울역"));
+
+		assertThatThrownBy(() -> groupService.deleteGroup(created.id(), joined.currentUserId()))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+
+		groupService.deleteGroup(created.id(), account.getId());
+
+		assertThat(groupRepository.existsById(created.id())).isFalse();
+		assertThat(userRepository.existsById(account.getId())).isTrue();
+		assertThat(userRepository.existsById(joined.currentUserId())).isFalse();
+	}
+
+	@Test
 	void recordsActivityOnlyForGroupMembers() {
 		GroupResponse created = groupService.create(new CreateGroupRequest("온라인 그룹", "지민"));
 		LocalDateTime expiredAt = LocalDateTime.now().minusMinutes(11);
@@ -107,6 +167,63 @@ class GroupServiceTests {
 		GroupResponse created = groupService.create(new CreateGroupRequest("경로 좌표 확인", "지민"));
 
 		assertThatThrownBy(() -> groupService.transitRoutes(created.id(), 91, 127))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+	}
+
+	@Test
+	void rejectsIncompleteTemporaryCurrentLocation() {
+		GroupResponse created = groupService.create(new CreateGroupRequest("GPS 좌표 확인", "지민"));
+
+		assertThatThrownBy(() -> groupService.transitRoutes(
+			created.id(), 37.5, 127.0, created.currentUserId(), 37.55, null))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+	}
+
+	@Test
+	void rejectsTemporaryCurrentLocationForNonMembers() {
+		GroupResponse created = groupService.create(new CreateGroupRequest("GPS 권한 확인", "지민"));
+
+		assertThatThrownBy(() -> groupService.transitRoutes(
+			created.id(), 37.5, 127.0, -1L, 37.55, 127.01))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+	}
+
+	@Test
+	void sharesLiveLocationOnlyWithGroupMembersAndRemovesItWhenSharingStops() {
+		GroupResponse created = groupService.create(new CreateGroupRequest("GPS 공유 확인", "지민"));
+		GroupResponse joined = groupService.join(
+			new JoinGroupRequest(created.inviteCode(), "재현", "서울역"));
+
+		groupService.updateSharedLocation(created.id(), created.currentUserId(),
+			new SetSharedLocationRequest(37.5665, 126.978));
+
+		assertThat(groupService.sharedLocations(created.id(), joined.currentUserId()))
+			.containsExactly(new SharedLocationResponse(created.currentUserId(), "지민", 37.5665, 126.978));
+		assertThat(groupService.get(created.id()).members())
+			.filteredOn(member -> member.userId().equals(created.currentUserId()))
+			.allSatisfy(member -> assertThat(member.start()).isNull());
+
+		groupService.clearSharedLocation(created.id(), created.currentUserId());
+
+		assertThat(groupService.sharedLocations(created.id(), joined.currentUserId())).isEmpty();
+		assertThatThrownBy(() -> groupService.sharedLocations(created.id(), -1L))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+	}
+
+	@Test
+	void rejectsInvalidLiveLocationCoordinates() {
+		GroupResponse created = groupService.create(new CreateGroupRequest("GPS 좌표 범위 확인", "지민"));
+
+		assertThatThrownBy(() -> groupService.updateSharedLocation(created.id(), created.currentUserId(),
+			new SetSharedLocationRequest(91.0, 127.0)))
 			.isInstanceOfSatisfying(
 				com.example.halfway.service.ApiException.class,
 				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));

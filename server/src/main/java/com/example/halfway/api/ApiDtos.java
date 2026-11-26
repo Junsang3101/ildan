@@ -1,6 +1,9 @@
 package com.example.halfway.api;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
@@ -19,8 +22,14 @@ public final class ApiDtos {
 	public record JoinGroupRequest(
 		@NotBlank @Size(max = 50) String inviteCode,
 		@NotBlank @Size(max = 50) String nickname,
-		@NotBlank String startPlaceId
+		String startPlaceId,
+		@Size(max = 200) String startName,
+		Double startLatitude,
+		Double startLongitude
 	) {
+		public JoinGroupRequest(String inviteCode, String nickname, String startPlaceId) {
+			this(inviteCode, nickname, startPlaceId, null, null, null);
+		}
 	}
 
 	public record SetStartLocationRequest(
@@ -29,6 +38,29 @@ public final class ApiDtos {
 		Double latitude,
 		Double longitude
 	) {
+	}
+
+	public record SetSharedLocationRequest(
+		@NotNull @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
+		@NotNull @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude
+	) {
+	}
+
+	public record SharedLocationResponse(
+		Long userId,
+		String memberName,
+		double latitude,
+		double longitude
+	) {
+	}
+
+	public record AuthUserResponse(Long id, String nickname, String email) {
+	}
+
+	public record GoogleLoginConfigResponse(boolean enabled) {
+	}
+
+	public record CsrfTokenResponse(String token) {
 	}
 
 	public record ConfirmMeetingRequest(
@@ -92,6 +124,7 @@ public final class ApiDtos {
 	public record TransitMapLineResponse(
 		String mode,
 		boolean walking,
+		boolean approximate,
 		List<TransitCoordinateResponse> points
 	) {
 	}
