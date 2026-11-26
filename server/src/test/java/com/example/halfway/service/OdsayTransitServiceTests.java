@@ -1,0 +1,57 @@
+package com.example.halfway.service;
+
+import com.example.halfway.api.ApiDtos.TransitMapLineResponse;
+import com.example.halfway.api.ApiDtos.TransitCoordinateResponse;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class OdsayTransitServiceTests {
+	private final JsonMapper jsonMapper = JsonMapper.builder().build();
+
+	@Test
+	void reportsMissingApiKeyWithoutCallingProvider() {
+		OdsayTransitService service = new OdsayTransitService("");
+
+		assertThatThrownBy(() -> service.routes(37.5665, 126.978, 37.4979, 127.0276))
+			.isInstanceOfSatisfying(ApiException.class, exception ->
+				assertThat(exception.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+	}
+
+	@Test
+	void convertsLaneOffsetsAndWalkingSegmentsIntoMapLines() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":3},
+			  {"trafficType":2,"startX":126.99,"startY":37.5,"endX":127.0,"endY":37.51},
+			  {"trafficType":3}
+			]}
+			""");
+		JsonNode laneResponse = jsonMapper.readTree("""
+			{"result":{"lane":{"class":1,"section":{"graphPos":[{"x":0.001,"y":0.002},{"x":0.003,"y":0.004}]}}}}
+			""");
+
+		assertThat(OdsayTransitService.toLaneMapObject("1071:1:24:34")).isEqualTo("0:0@1071:1:24:34");
+		var lines = OdsayTransitService.parseMapLines(path, laneResponse, 127, 37,
+			37.49, 126.98, 37.52, 127.02);
+
+		assertThat(lines).hasSize(3);
+		assertThat(lines.get(0).mode()).isEqualTo("버스");
+		assertThat(lines.get(0).walking()).isFalse();
+		assertThat(lines.get(0).points()).containsExactly(
+			new TransitCoordinateResponse(37.002, 127.001),
+			new TransitCoordinateResponse(37.004, 127.003));
+		assertThat(lines.get(1).mode()).isEqualTo("도보");
+		assertThat(lines.get(1).walking()).isTrue();
+		assertThat(lines.get(1).points()).containsExactly(
+			new TransitCoordinateResponse(37.49, 126.98),
+			new TransitCoordinateResponse(37.5, 126.99));
+		assertThat(lines.get(2).points()).containsExactly(
+			new TransitCoordinateResponse(37.51, 127.0),
+			new TransitCoordinateResponse(37.52, 127.02));
+	}
+}

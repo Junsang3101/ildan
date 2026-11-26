@@ -14,4 +14,6 @@ public interface ConfirmedMeetingRepository extends JpaRepository<ConfirmedMeeti
 	List<ConfirmedMeeting> findAllByOrderByGroupId();
 
 	List<ConfirmedMeeting> findAllByGroupIdInOrderByGroupId(Collection<Long> groupIds);
+
+	void deleteByGroupId(Long groupId);
 }

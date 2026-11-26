@@ -11,4 +11,6 @@ public interface StartingLocationRepository extends JpaRepository<StartingLocati
 	Optional<StartingLocation> findByMemberId(Long memberId);
 
 	List<StartingLocation> findAllByMemberIdIn(Collection<Long> memberIds);
+
+	void deleteAllByMemberIdIn(Collection<Long> memberIds);
 }

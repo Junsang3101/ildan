@@ -6,6 +6,7 @@ import com.example.halfway.api.ApiDtos.GroupResponse;
 import com.example.halfway.api.ApiDtos.JoinGroupRequest;
 import com.example.halfway.api.ApiDtos.MeetingResponse;
 import com.example.halfway.api.ApiDtos.MemberResponse;
+import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
 import com.example.halfway.api.ApiDtos.RecommendationResponse;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
@@ -61,6 +62,15 @@ public class GroupController {
 		return groupService.join(request);
 	}
 
+	@PostMapping("/groups/{groupId}/presence")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void recordGroupPresence(
+		@PathVariable Long groupId,
+		@RequestHeader("X-User-Id") Long userId
+	) {
+		groupService.recordActivity(groupId, userId);
+	}
+
 	@PatchMapping("/groups/{groupId}/members/me/start-location")
 	public MemberResponse setStartLocation(
 		@PathVariable Long groupId,
@@ -75,12 +85,22 @@ public class GroupController {
 		return groupService.recommendations(groupId);
 	}
 
+	@GetMapping("/groups/{groupId}/transit-routes")
+	public List<MemberTransitResponse> getTransitRoutes(
+		@PathVariable Long groupId,
+		@RequestParam double latitude,
+		@RequestParam double longitude
+	) {
+		return groupService.transitRoutes(groupId, latitude, longitude);
+	}
+
 	@PutMapping("/groups/{groupId}/meeting")
 	public MeetingResponse confirmMeeting(
 		@PathVariable Long groupId,
+		@RequestHeader("X-User-Id") Long userId,
 		@Valid @RequestBody ConfirmMeetingRequest request
 	) {
-		return groupService.confirmMeeting(groupId, request);
+		return groupService.confirmMeeting(groupId, userId, request);
 	}
 
 	@GetMapping("/meetings")

@@ -1,17 +1,20 @@
 import { places, type Place } from '../meeting'
 import { useRef, useState, type FormEvent } from 'react'
 
-interface Member {
+export interface Member {
   name: string
   emoji: string
   role: string
   locationSet: boolean
   start?: Place
   color: string
+  userId?: number
 }
 
 export interface Group {
   ownIndex?: number
+  apiUserId?: number
+  inviteCode?: string
   meeting?: { place: Place; date: string }
   id: string
   name: string
@@ -23,77 +26,15 @@ export interface Group {
   color: string
 }
 
-const GROUPS: Group[] = [
-  {
-    id: '1',
-    name: '대학 동기들',
-    emoji: '🎓',
-    memberCount: 4,
-    maxMembers: 6,
-    lastPlace: '홍대입구역 2번 출구',
-    color: '#F3AFC2',
-    members: [
-      { name: '김지민', emoji: '🙂', role: '그룹장', locationSet: true, color: '#F3AFC2' },
-      { name: '이재현', emoji: '😊', role: '멤버', locationSet: true, color: '#F4BDD0' },
-      { name: '박수진', emoji: '🤗', role: '멤버', locationSet: false, color: '#F5C7D4' },
-      { name: '최민준', emoji: '😄', role: '멤버', locationSet: true, color: '#F2AFC2' },
-    ]
-  },
-  {
-    id: '2',
-    name: '팀 점심 모임',
-    emoji: '🍽',
-    memberCount: 6,
-    maxMembers: 6,
-    lastPlace: '강남역 카페거리',
-    color: '#F4BDD0',
-    members: [
-      { name: '나', emoji: '🙂', role: '멤버', locationSet: true, color: '#F3AFC2' },
-      { name: '박팀장', emoji: '😎', role: '그룹장', locationSet: true, color: '#D97A98' },
-      { name: '김개발', emoji: '🤓', role: '멤버', locationSet: true, color: '#F4BDD0' },
-      { name: '이디자인', emoji: '🎨', role: '멤버', locationSet: false, color: '#F5C7D4' },
-      { name: '최기획', emoji: '📊', role: '멤버', locationSet: true, color: '#F2AFC2' },
-      { name: '정마케팅', emoji: '📢', role: '멤버', locationSet: true, color: '#E3A0B5' },
-    ]
-  },
-  {
-    id: '3',
-    name: '가족 모임',
-    emoji: '🏠',
-    memberCount: 3,
-    maxMembers: 6,
-    lastPlace: '잠실역 롯데월드',
-    color: '#F5C7D4',
-    members: [
-      { name: '아버지', emoji: '👴', role: '그룹장', locationSet: true, color: '#D97A98' },
-      { name: '어머니', emoji: '👩', role: '멤버', locationSet: true, color: '#F2AFC2' },
-      { name: '나', emoji: '🙂', role: '멤버', locationSet: false, color: '#F3AFC2' },
-    ]
-  },
-]
-
-export function loadGroups(): Group[] {
-  try {
-    const saved = localStorage.getItem('halfway.styled.groups.v1')
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      if (Array.isArray(parsed)) return parsed
-    }
-  } catch { /* Use the original demo groups if storage is unavailable. */ }
-  return GROUPS.map((group, groupIndex) => ({
-    ...group, ownIndex: groupIndex === 0 ? 0 : groupIndex === 1 ? 0 : 2,
-    members: group.members.map((member, index) => {
-      const start = member.locationSet || groupIndex === 0 ? places[(groupIndex * 3 + index) % places.length] : undefined
-      return { ...member, locationSet: Boolean(start), start }
-    }),
-  }))
-}
-
-export default function GroupScreen({ groups, selectedId, onSelect, onChange, onOpenMap }: {
+export default function GroupScreen({
+  groups, selectedId, onSelect, onChange, onCreateGroup, onJoinGroup, onOpenMap,
+}: {
   groups: Group[]
   selectedId?: string
   onSelect: (id?: string) => void
-  onChange: (group: Group) => void
+  onChange: (group: Group) => Promise<void>
+  onCreateGroup: (name: string, nickname: string) => Promise<Group>
+  onJoinGroup: (inviteCode: string, nickname: string, startPlaceId: string) => Promise<Group>
   onOpenMap: () => void
 }) {
   const selectedGroup = groups.find((group) => group.id === selectedId)
@@ -107,37 +48,46 @@ export default function GroupScreen({ groups, selectedId, onSelect, onChange, on
   const [joinNickname, setJoinNickname] = useState('')
   const [joinStart, setJoinStart] = useState('')
   const [joinMessage, setJoinMessage] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  function handleJoin(event: FormEvent<HTMLFormElement>) {
+  async function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const group = groups.find((item) => item.id === inviteCode.trim())
-    if (!group) { setJoinMessage('이 브라우저에 해당 초대 코드의 그룹이 없어요.'); return }
-    if (group.memberCount >= group.maxMembers) { setJoinMessage('빈자리가 없는 그룹이에요.'); return }
     const name = joinNickname.trim()
-    const start = places.find((place) => place.name === joinStart)
-    if (!name || !start) { setJoinMessage('닉네임과 출발지를 입력해 주세요.'); return }
-    onChange({ ...group, memberCount: group.memberCount + 1, members: [...group.members,
-      { name, emoji: '🙂', role: '멤버', start, locationSet: true, color: '#F4BDD0' }] })
-    setJoinOpen(false)
-    setInviteCode('')
-    setJoinNickname('')
-    setJoinStart('')
+    if (!name || !joinStart) { setJoinMessage('닉네임과 출발지를 입력해 주세요.'); return }
+    setSubmitting(true)
     setJoinMessage('')
-    onSelect(group.id)
+    try {
+      const group = await onJoinGroup(inviteCode.trim(), name, joinStart)
+      setJoinOpen(false)
+      setInviteCode('')
+      setJoinNickname('')
+      setJoinStart('')
+      onSelect(group.id)
+    } catch (error) {
+      setJoinMessage(error instanceof Error ? error.message : '그룹 가입에 실패했습니다.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
+  async function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = roomName.trim()
     if (!name || !nickname.trim()) {
       setMessage('그룹 이름과 방장 닉네임을 입력해 주세요.')
       return
     }
-    const id = crypto.randomUUID()
-    onChange({ id, name, emoji: '👥', memberCount: 1, maxMembers: 6, lastPlace: '', color: '#F3AFC2', ownIndex: 0,
-      members: [{ name: nickname.trim(), emoji: '🙂', role: '그룹장', locationSet: false, color: '#F3AFC2' }] })
-    dialog.current?.close()
-    onSelect(id)
+    setSubmitting(true)
+    setMessage('')
+    try {
+      const group = await onCreateGroup(name, nickname.trim())
+      dialog.current?.close()
+      onSelect(group.id)
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '그룹 생성에 실패했습니다.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   if (selectedGroup) {
@@ -183,7 +133,7 @@ export default function GroupScreen({ groups, selectedId, onSelect, onChange, on
           {message && <p role="status">{message}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className="rounded-xl border px-4 py-2" onClick={() => dialog.current?.close()}>취소</button>
-            <button type="submit" className="rounded-xl bg-[#F3AFC2] px-4 py-2 font-bold">만들기</button>
+            <button type="submit" disabled={submitting} className="rounded-xl bg-[#F3AFC2] px-4 py-2 font-bold disabled:opacity-50">{submitting ? '만드는 중…' : '만들기'}</button>
           </div>
         </form>
       </dialog>
@@ -214,8 +164,7 @@ export default function GroupScreen({ groups, selectedId, onSelect, onChange, on
             {places.map((place) => <option key={place.name}>{place.name}</option>)}
           </select></label>
           {joinMessage && <p role="alert" className="text-sm text-[#A95774]">{joinMessage}</p>}
-          <p className="text-sm text-[#6D5260]">가입 체험은 같은 브라우저에서 할 수 있어요.</p>
-          <button type="submit" className="rounded-xl bg-[#F3AFC2] px-4 py-2 font-bold">가입하기</button>
+          <button type="submit" disabled={submitting} className="rounded-xl bg-[#F3AFC2] px-4 py-2 font-bold disabled:opacity-50">{submitting ? '가입 중…' : '가입하기'}</button>
         </form>}
       </div>
     </div>
@@ -326,15 +275,32 @@ function GroupCard({ group, onClick }: { group: Group; onClick: () => void }) {
   )
 }
 
-function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onBack: () => void; onOpenMap: () => void; onChange: (group: Group) => void }) {
-  const ownIndex = group.ownIndex ?? 0
-  const location = group.members[ownIndex]?.start?.name ?? ''
-  const saveStart = (start: Place) => onChange({ ...group, members: group.members.map((member, index) =>
-    index === ownIndex ? { ...member, start, locationSet: true } : member) })
+function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onBack: () => void; onOpenMap: () => void; onChange: (group: Group) => Promise<void> }) {
+  const ownIndex = group.ownIndex
+  const ownMember = ownIndex === undefined ? undefined : group.members[ownIndex]
+  const location = ownMember?.start?.name ?? ''
+  const canEditLocation = group.apiUserId !== undefined && ownIndex !== undefined
   const [draft, setDraft] = useState('')
   const [editingLocation, setEditingLocation] = useState(false)
   const [showInvite, setShowInvite] = useState(false)
+  const [savingLocation, setSavingLocation] = useState(false)
+  const [locationError, setLocationError] = useState('')
   const isFull = group.memberCount >= group.maxMembers
+
+  async function saveStart(start: Place) {
+    if (ownIndex === undefined) return
+    setSavingLocation(true)
+    setLocationError('')
+    try {
+      await onChange({ ...group, members: group.members.map((member, index) =>
+        index === ownIndex ? { ...member, start, locationSet: true } : member) })
+      setEditingLocation(false)
+    } catch (error) {
+      setLocationError(error instanceof Error ? error.message : '출발지 저장에 실패했습니다.')
+    } finally {
+      setSavingLocation(false)
+    }
+  }
 
   return (
     <div className="group-detail scroll-hide" style={{ height: '100%', overflowY: 'auto', background: '#FFF9FB' }}>
@@ -465,7 +431,7 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
                 </div>
               </button>
             )}
-            {showInvite && <p role="status" className="break-all text-sm text-[#6D5260]">초대 코드: <strong>{group.id}</strong><br />그룹 목록의 그룹 가입하기에 입력해 주세요.</p>}
+            {showInvite && <p role="status" className="break-all text-sm text-[#6D5260]">초대 코드: <strong>{group.inviteCode ?? group.id}</strong><br />그룹 목록의 그룹 가입하기에 입력해 주세요.</p>}
           </div>
         </div>
 
@@ -475,8 +441,7 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
             event.preventDefault()
             const start = places.find((place) => place.name === draft)
             if (!start) return
-            saveStart(start)
-            setEditingLocation(false)
+            void saveStart(start)
           }}>
             <label className="flex w-full flex-col gap-2">
               내 출발지
@@ -485,13 +450,15 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
                 {places.map((place) => <option key={place.name}>{place.name}</option>)}
               </select>
             </label>
-            <button type="submit" disabled={!draft.trim()} className="rounded-xl bg-[#F3AFC2] px-4 py-2 disabled:opacity-50">적용</button>
+            {locationError && <p role="alert" className="w-full text-sm text-[#A95774]">{locationError}</p>}
+            <button type="submit" disabled={!draft.trim() || savingLocation} className="rounded-xl bg-[#F3AFC2] px-4 py-2 disabled:opacity-50">{savingLocation ? '저장 중…' : '적용'}</button>
             <button type="button" onClick={() => setEditingLocation(false)} className="rounded-xl border border-[#F1D9E3] px-4 py-2">취소</button>
           </form>
         )}
+        {!canEditLocation && <p role="status" className="mb-3 text-sm text-[#6D5260]">출발지를 설정하려면 초대 코드로 그룹에 가입해 주세요.</p>}
         {/* Action buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <button type="button" onClick={() => {
+          <button type="button" disabled={!canEditLocation} onClick={() => {
             setDraft(location)
             setEditingLocation(true)
           }} style={{
@@ -499,7 +466,8 @@ function GroupDetail({ group, onBack, onOpenMap, onChange }: { group: Group; onB
             background: 'linear-gradient(135deg, #F3AFC2, #D97A98)',
             border: 'none', color: '#fff', fontSize: 15, fontWeight: 700, cursor: 'pointer',
             boxShadow: '0 4px 14px rgba(243,175,194,0.4)',
-            fontFamily: 'Noto Sans KR, sans-serif'
+            fontFamily: 'Noto Sans KR, sans-serif',
+            opacity: canEditLocation ? 1 : 0.5,
           }}>
             📍 내 위치 설정하기
           </button>

@@ -1,1 +1,81 @@
 /// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_KAKAO_MAP_APP_KEY?: string
+}
+
+interface KakaoLatLng {
+  getLat(): number
+  getLng(): number
+}
+
+interface KakaoMap {
+  setCenter(position: KakaoLatLng): void
+  setBounds(bounds: KakaoLatLngBounds): void
+  relayout(): void
+}
+
+interface KakaoLatLngBounds {
+  extend(position: KakaoLatLng): void
+}
+
+interface KakaoMarker {
+  getPosition(): KakaoLatLng
+  setMap(map: KakaoMap | null): void
+  setPosition(position: KakaoLatLng): void
+  setTitle(title: string): void
+}
+
+interface KakaoCustomOverlay {
+  setPosition(position: KakaoLatLng): void
+  setMap(map: KakaoMap | null): void
+}
+
+interface KakaoPolyline {
+  setMap(map: KakaoMap | null): void
+}
+
+interface KakaoMaps {
+  Map: new (container: HTMLElement, options: { center: KakaoLatLng; level: number }) => KakaoMap
+  LatLng: new (latitude: number, longitude: number) => KakaoLatLng
+  LatLngBounds: new () => KakaoLatLngBounds
+  Marker: new (options: {
+    map?: KakaoMap
+    position: KakaoLatLng
+    title?: string
+    draggable?: boolean
+  }) => KakaoMarker
+  CustomOverlay: new (options: {
+    map?: KakaoMap
+    position: KakaoLatLng
+    content: HTMLElement
+    xAnchor?: number
+    yAnchor?: number
+  }) => KakaoCustomOverlay
+  Polyline: new (options: {
+    map?: KakaoMap
+    path: KakaoLatLng[]
+    strokeWeight?: number
+    strokeColor?: string
+    strokeOpacity?: number
+    strokeStyle?: string
+    zIndex?: number
+  }) => KakaoPolyline
+  load(callback: () => void): void
+  event: {
+    addListener(
+      target: KakaoMap,
+      eventName: 'click',
+      callback: (event: { latLng: KakaoLatLng }) => void,
+    ): void
+    addListener(
+      target: KakaoMarker,
+      eventName: 'dragstart' | 'drag' | 'dragend',
+      callback: () => void,
+    ): void
+  }
+}
+
+interface Window {
+  kakao?: { maps: KakaoMaps }
+}

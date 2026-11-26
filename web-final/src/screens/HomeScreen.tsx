@@ -1,4 +1,5 @@
-import { matches, today } from '../meeting'
+import { getMeetings, searchPlaces, type ApiMeeting } from '../api'
+import { today, type Place } from '../meeting'
 import type { Group } from './GroupScreen'
 import { useEffect, useState } from 'react'
 
@@ -22,6 +23,10 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
   const [search, setSearch] = useState('')
   const [showAll, setShowAll] = useState(false)
   const [now, setNow] = useState(() => new Date())
+  const [meetings, setMeetings] = useState<ApiMeeting[]>([])
+  const [placeResults, setPlaceResults] = useState<Place[]>([])
+  const [searchError, setSearchError] = useState('')
+  const [meetingError, setMeetingError] = useState('')
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
     return () => window.clearInterval(timer)
@@ -29,10 +34,40 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
   const dateLabel = now.toLocaleDateString('ko-KR', {
     timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
   })
-  const meetings = groups.filter((group) => group.meeting?.date === today(now))
+  const currentDate = today(now)
+  useEffect(() => {
+    let active = true
+    setMeetingError('')
+    getMeetings(currentDate)
+      .then((response) => {
+        if (active) setMeetings(response)
+      })
+      .catch((error: unknown) => {
+        if (active) setMeetingError(error instanceof Error ? error.message : '오늘의 약속을 불러오지 못했습니다.')
+      })
+    return () => { active = false }
+  }, [currentDate])
+  useEffect(() => {
+    let active = true
+    if (!search) {
+      setPlaceResults([])
+      return () => { active = false }
+    }
+    searchPlaces(search)
+      .then((response) => {
+        if (active) setPlaceResults(response.map((place) => ({
+          name: place.name,
+          lat: place.latitude,
+          lng: place.longitude,
+        })))
+      })
+      .catch((error: unknown) => {
+        if (active) setSearchError(error instanceof Error ? error.message : '장소 검색에 실패했습니다.')
+      })
+    return () => { active = false }
+  }, [search])
   const latest = meetings[meetings.length - 1]
   const hasMeeting = Boolean(latest)
-  const placeResults = search ? matches(search) : []
   const groupResults = search ? groups.filter((group) => group.name.toLowerCase().includes(search.toLowerCase())) : []
 
   return (
@@ -67,6 +102,7 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
         {search && <div className="mb-4 rounded-2xl border border-[#F1D9E3] bg-white p-4 text-sm">
           {groupResults.map((group) => <button type="button" className="block py-1 underline" key={group.id} onClick={() => onOpenGroup(group.id)}>그룹 · {group.name}</button>)}
           {placeResults.map((place) => <p key={place.name}>장소 · {place.name}</p>)}
+          {searchError && <p role="alert" className="text-[#A95774]">{searchError}</p>}
           {!groupResults.length && !placeResults.length && <p role="status">검색 결과가 없어요.</p>}
         </div>}
       </div>
@@ -78,9 +114,10 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
             <span style={{ fontSize: 17, fontWeight: 700, color: '#4B3440' }}>오늘의 약속</span>
             <button type="button" aria-expanded={showAll} onClick={() => setShowAll((open) => !open)} style={{ fontSize: 13, color: '#A95774', fontWeight: 600 }}>{showAll ? '접기' : '전체 보기'}</button>
           </div>
+          {meetingError && <p role="alert" className="mb-2 text-sm text-[#A95774]">{meetingError}</p>}
 
           {showAll ? <div className="rounded-2xl border border-[#FFF0F5] bg-white p-4">
-            {meetings.length ? meetings.map((group) => <button type="button" key={group.id} className="block w-full py-2 text-left" onClick={() => onOpenGroup(group.id)}>{group.name} · {group.meeting?.place.name}</button>)
+            {meetings.length ? meetings.map((meeting) => <button type="button" key={meeting.groupId} className="block w-full py-2 text-left" onClick={() => onOpenGroup(String(meeting.groupId))}>{meeting.groupName} · {meeting.place.name}</button>)
               : <p role="status">오늘 확정한 약속이 없어요.</p>}
           </div> : hasMeeting ? (
             <div style={{
@@ -133,10 +170,10 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
                   <div>
                     <div style={{ fontSize: 17, fontWeight: 700, color: '#4B3440', marginBottom: 4 }}>
-                      {latest?.meeting?.place.name}
+                      {latest?.place.name}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <Tag icon="👥" text={latest?.name ?? ""} />
+                      <Tag icon="👥" text={latest?.groupName ?? ""} />
                     </div>
                   </div>
                   <div style={{
@@ -147,7 +184,7 @@ export default function HomeScreen({ onNavigate, groups, onOpenGroup }: Props) {
                   </div>
                 </div>
                 <button
-                  onClick={() => latest && onOpenGroup(latest.id)}
+                  onClick={() => latest && onOpenGroup(String(latest.groupId))}
                   style={{
                     width: '100%', padding: '12px', borderRadius: 12,
                     background: 'linear-gradient(135deg, #F3AFC2, #D97A98)',

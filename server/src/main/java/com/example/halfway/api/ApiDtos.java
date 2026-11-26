@@ -76,6 +76,44 @@ public final class ApiDtos {
 	public record RecommendationResponse(PlaceResponse place, double score, List<Double> memberDistancesKm) {
 	}
 
+	public record TransitLegResponse(
+		String mode,
+		String routeName,
+		String startName,
+		String endName,
+		int sectionMinutes,
+		int distanceMeters
+	) {
+	}
+
+	public record TransitCoordinateResponse(double latitude, double longitude) {
+	}
+
+	public record TransitMapLineResponse(
+		String mode,
+		boolean walking,
+		List<TransitCoordinateResponse> points
+	) {
+	}
+
+	public record TransitOptionResponse(
+		int totalMinutes,
+		int fare,
+		int transferCount,
+		int totalWalkMeters,
+		List<TransitLegResponse> legs,
+		List<TransitMapLineResponse> mapLines
+	) {
+	}
+
+	public record MemberTransitResponse(
+		Long userId,
+		String memberName,
+		String startPlaceName,
+		List<TransitOptionResponse> options
+	) {
+	}
+
 	public record ErrorResponse(String error) {
 	}
 }

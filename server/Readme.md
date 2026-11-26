@@ -8,16 +8,18 @@ Spring Boot 4 / Java 21 기반 API입니다. 프로젝트의 UI 시제품에서 
 - MySQL 데이터베이스 `halfway_app`
 - 기본 포트 `8080`
 
-`database/schema.sql`에 있는 DB 스키마를 준비한 뒤, 서버 폴더에서 DB 접속 정보를 환경 변수로 설정하고 실행합니다.
+`database/schema.sql`에 있는 DB 스키마를 준비한 뒤, 저장소 루트의 `.env`에서 API/웹 포트, 프론트엔드 주소, DB 접속 정보, 카카오 지도 JavaScript 키와 ODsay 대중교통 API 키를 설정합니다. 처음에는 루트의 `.env.example`을 `.env`로 복사하고 필요한 키를 입력하세요. 서버 주소(`/`)는 `FRONTEND_URL`로 설정한 프론트엔드로 이동합니다.
 
 ```powershell
-$env:DB_URL = "jdbc:mysql://localhost:3306/halfway_app?serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
-$env:DB_USERNAME = "root"
-$env:DB_PASSWORD = "<로컬 MySQL 비밀번호>"
+cd E:\git_repo\ildan\server
 .\gradlew.bat bootRun
 ```
 
-비밀번호 등 접속 정보는 소스 파일에 기록하지 말고 환경 변수로 전달하세요. 비밀번호를 `.env` 파일에 보관한다면 커밋하지 마세요. 현재 앱은 JPA `ddl-auto=update`를 사용해 엔티티 변경을 기존 DB에 반영합니다.
+Spring은 `server/src/main/resources/application.properties`에서 저장소 루트 `.env`를 읽고, Vite도 저장소 루트를 환경변수 디렉터리로 사용합니다. `.env`는 Git에서 제외되며, 공유할 설정 형식은 루트 `.env.example`에 기록합니다. Windows 환경변수는 `.env` 값보다 우선합니다. 현재 앱은 JPA `ddl-auto=update`를 사용해 엔티티 변경을 기존 DB에 반영합니다.
+
+현재 로그인 기능이 없어 모든 방을 비로그인 방으로 취급합니다. 그룹 상세 화면을 보는 동안 30초마다 접속 상태를 기록하고, 마지막 활동 후 10분이 지나면 서버가 1분 간격으로 방과 멤버·출발지·약속 및 연결되지 않은 익명 사용자 데이터를 정리합니다. 기존 방은 마지막 활동 기록이 없으면 생성 시각을 기준으로 정리합니다.
+
+대중교통 경로는 서버가 `ODSAY_API_KEY`로 ODsay 경로 검색과 노선 그래픽 API를 호출합니다. 지도에는 각 멤버의 추천 경로를 실선으로, 출발지·도착지에서 정류장까지의 도보 구간을 점선으로 표시합니다. 키를 설정하거나 변경한 뒤에는 Spring 서버를 재시작하세요. 경로 검색과 노선 그래픽 요청이 멤버별로 발생하므로 ODsay 앱의 요금제와 호출 한도를 확인하세요.
 
 테스트:
 
@@ -39,6 +41,7 @@ $env:DB_PASSWORD = "<로컬 MySQL 비밀번호>"
 | `POST` | `/api/v1/groups/join` | 초대 코드로 그룹 가입 |
 | `PATCH` | `/api/v1/groups/{groupId}/members/me/start-location` | 현재 멤버의 출발지 변경 |
 | `GET` | `/api/v1/groups/{groupId}/recommendations` | 멤버 출발지 기반 중간 장소 상위 5곳 |
+| `GET` | `/api/v1/groups/{groupId}/transit-routes?latitude={lat}&longitude={lng}` | 멤버별 ODsay 대중교통 경로 및 지도 노선 좌표 |
 | `PUT` | `/api/v1/groups/{groupId}/meeting` | 그룹 약속 장소와 날짜 확정 |
 | `GET` | `/api/v1/meetings?date=2026-11-18&userId={userId}` | 날짜별 약속 조회. `userId` 생략 시 전체 |
 | `GET` | `/api/v1/places?query=서울` | 샘플 장소 검색 |
@@ -84,7 +87,7 @@ $env:DB_PASSWORD = "<로컬 MySQL 비밀번호>"
 
 ## 동작 및 제한
 
-- 장소 검색과 추천은 프런트엔드와 같은 30개 샘플 장소를 사용합니다. 추천 점수는 직선거리 평균에 멤버 간 최대·최소 거리 차이를 더합니다. 실제 길찾기나 대중교통 시간·요금 API는 연결하지 않았습니다.
+- 장소 검색과 추천은 프런트엔드와 같은 30개 샘플 장소를 사용합니다. 추천 점수는 직선거리 평균에 멤버 간 최대·최소 거리 차이를 더합니다. 대중교통 경로와 노선 좌표는 ODsay 응답을 사용합니다.
 - 추천은 멤버가 2명 이상이고 모두 출발지를 설정한 경우에만 결과를 반환합니다.
 - 그룹 최대 인원은 6명이며, 초대 코드는 서버가 생성합니다.
 - `X-User-Id`는 임시 식별자일 뿐 인증 수단이 아닙니다. 현재 로그인, 인증/인가, HTTPS 설정이 없으며 `userId`를 지정하지 않은 목록/약속 조회는 모든 그룹 데이터가 노출될 수 있습니다. **로컬 과제·시연용이며 실제 배포 전에 로그인과 그룹 권한 검사를 추가해야 합니다.**

@@ -1,0 +1,271 @@
+package com.example.halfway.service;
+
+import com.example.halfway.api.ApiDtos.TransitLegResponse;
+import com.example.halfway.api.ApiDtos.TransitCoordinateResponse;
+import com.example.halfway.api.ApiDtos.TransitMapLineResponse;
+import com.example.halfway.api.ApiDtos.TransitOptionResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.databind.JsonNode;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+
+@Service
+public class OdsayTransitService {
+	private static final String ROUTE_API = "https://api.odsay.com/v1/api/searchPubTransPathT";
+	private static final String LOAD_LANE_API = "https://api.odsay.com/v1/api/loadLane";
+
+	private final RestClient restClient = RestClient.create();
+	private final String apiKey;
+
+	public OdsayTransitService(
+		@Value("${app.odsay.api-key:}") String apiKey
+	) {
+		this.apiKey = apiKey;
+	}
+
+	public List<TransitOptionResponse> routes(
+		double startLatitude,
+		double startLongitude,
+		double endLatitude,
+		double endLongitude
+	) {
+		if (apiKey.isBlank()) {
+			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ODSAY_API_KEY를 저장소 루트 .env에 설정해 주세요.");
+		}
+
+		URI uri = UriComponentsBuilder.fromUriString(ROUTE_API)
+			.queryParam("SX", startLongitude)
+			.queryParam("SY", startLatitude)
+			.queryParam("EX", endLongitude)
+			.queryParam("EY", endLatitude)
+			.queryParam("apiKey", apiKey)
+			.encode()
+			.build()
+			.toUri();
+
+		JsonNode response = requestOdsay(uri, "ODsay 대중교통 경로 조회 요청에 실패했습니다.");
+
+		JsonNode result = response.get("result");
+		if (result == null || result.isNull()) {
+			JsonNode error = response.path("error");
+			String code = text(error, "code");
+			String message = text(error, "message");
+			String detail = code.isBlank() ? message : code + (message.isBlank() ? "" : ": " + message);
+			throw new ApiException(HttpStatus.BAD_GATEWAY,
+				detail.isBlank() ? "ODsay 대중교통 경로를 조회하지 못했습니다." : "ODsay 경로 조회 실패 - " + detail);
+		}
+
+		List<TransitOptionResponse> options = new ArrayList<>();
+		JsonNode paths = result.path("path");
+		if (paths.isArray()) {
+			for (JsonNode path : paths) {
+				options.add(toOption(
+					path, options.isEmpty(), startLatitude, startLongitude, endLatitude, endLongitude));
+			}
+		} else if (paths.isObject()) {
+			options.add(toOption(paths, true, startLatitude, startLongitude, endLatitude, endLongitude));
+		}
+		return options.stream().limit(3).toList();
+	}
+
+	private TransitOptionResponse toOption(
+		JsonNode path,
+		boolean includeMapLines,
+		double startLatitude,
+		double startLongitude,
+		double endLatitude,
+		double endLongitude
+	) {
+		JsonNode info = path.path("info");
+		int transferCount = Math.max(0,
+			number(info, "busTransitCount") + number(info, "subwayTransitCount") - 1);
+		List<TransitLegResponse> legs = new ArrayList<>();
+		JsonNode subPaths = path.path("subPath");
+		if (subPaths.isArray()) {
+			subPaths.forEach(subPath -> legs.add(toLeg(subPath)));
+		}
+		return new TransitOptionResponse(
+			number(info, "totalTime"),
+			number(info, "payment"),
+			transferCount,
+			number(info, "totalWalk"),
+			legs,
+			includeMapLines
+				? mapLines(path, info, startLatitude, startLongitude, endLatitude, endLongitude)
+				: List.of()
+		);
+	}
+
+	private List<TransitMapLineResponse> mapLines(
+		JsonNode path,
+		JsonNode info,
+		double startLatitude,
+		double startLongitude,
+		double endLatitude,
+		double endLongitude
+	) {
+		String mapObject = toLaneMapObject(text(info, "mapObj"));
+		JsonNode laneResponse = null;
+		double baseLongitude = 0;
+		double baseLatitude = 0;
+		if (!mapObject.isBlank()) {
+			String[] baseCoordinates = mapObject.split("@", 2)[0].split(":", 2);
+			if (baseCoordinates.length == 2) {
+				try {
+					baseLongitude = Double.parseDouble(baseCoordinates[0]);
+					baseLatitude = Double.parseDouble(baseCoordinates[1]);
+				} catch (NumberFormatException exception) {
+					throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay 노선 좌표 기준점을 해석하지 못했습니다.");
+				}
+			}
+
+			URI uri = UriComponentsBuilder.fromUriString(LOAD_LANE_API)
+				.queryParam("mapObject", mapObject)
+				.queryParam("apiKey", apiKey)
+				.encode()
+				.build()
+				.toUri();
+			laneResponse = requestOdsay(uri, "ODsay 노선 좌표 조회 요청에 실패했습니다.");
+			JsonNode result = laneResponse.get("result");
+			if (result == null || result.isNull()) {
+				throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay에서 노선 좌표를 받지 못했습니다.");
+			}
+		}
+
+		return parseMapLines(path, laneResponse, baseLongitude, baseLatitude,
+			startLatitude, startLongitude, endLatitude, endLongitude);
+	}
+
+	static String toLaneMapObject(String mapObject) {
+		return mapObject.isBlank() || mapObject.contains("@") ? mapObject : "0:0@" + mapObject;
+	}
+
+	static List<TransitMapLineResponse> parseMapLines(
+		JsonNode path,
+		JsonNode laneResponse,
+		double baseLongitude,
+		double baseLatitude,
+		double startLatitude,
+		double startLongitude,
+		double endLatitude,
+		double endLongitude
+	) {
+		List<TransitMapLineResponse> lines = new ArrayList<>();
+		if (laneResponse != null) {
+			List<JsonNode> lanes = elements(laneResponse.path("result").path("lane"));
+			for (JsonNode lane : lanes) {
+				int trafficType = number(lane, "class") == 1 ? 2 : 1;
+				String mode = trafficType == 2 ? "버스" : "지하철";
+				for (JsonNode section : elements(lane.path("section"))) {
+					List<TransitCoordinateResponse> points = new ArrayList<>();
+					for (JsonNode point : elements(section.path("graphPos"))) {
+						TransitCoordinateResponse coordinate = coordinate(
+							point, "x", "y", baseLongitude, baseLatitude);
+						if (coordinate != null) points.add(coordinate);
+					}
+					if (points.size() > 1) {
+						lines.add(new TransitMapLineResponse(mode, false, points));
+					}
+				}
+			}
+		}
+
+		List<JsonNode> subPaths = elements(path.path("subPath"));
+		for (int index = 0; index < subPaths.size(); index++) {
+			JsonNode subPath = subPaths.get(index);
+			if (number(subPath, "trafficType") != 3) continue;
+			TransitCoordinateResponse start = index == 0
+				? new TransitCoordinateResponse(startLatitude, startLongitude)
+				: coordinate(subPaths.get(index - 1), "endX", "endY", 0, 0);
+			if (start == null) {
+				start = new TransitCoordinateResponse(startLatitude, startLongitude);
+			}
+			TransitCoordinateResponse end = index == subPaths.size() - 1
+				? new TransitCoordinateResponse(endLatitude, endLongitude)
+				: coordinate(subPaths.get(index + 1), "startX", "startY", 0, 0);
+			if (end == null) {
+				end = new TransitCoordinateResponse(endLatitude, endLongitude);
+			}
+			if (start != null && end != null) {
+				lines.add(new TransitMapLineResponse("도보", true, List.of(start, end)));
+			}
+		}
+		return lines;
+	}
+
+	private JsonNode requestOdsay(URI uri, String failureMessage) {
+		JsonNode response;
+		try {
+			response = restClient.get().uri(uri).retrieve().body(JsonNode.class);
+		} catch (RestClientException exception) {
+			throw new ApiException(HttpStatus.BAD_GATEWAY, failureMessage);
+		}
+		if (response == null) {
+			throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay에서 경로 응답을 받지 못했습니다.");
+		}
+		return response;
+	}
+
+	private TransitLegResponse toLeg(JsonNode subPath) {
+		int trafficType = number(subPath, "trafficType");
+		String mode = switch (trafficType) {
+			case 1 -> "지하철";
+			case 2 -> "버스";
+			case 3 -> "도보";
+			default -> "이동";
+		};
+		String routeName = subPath.path("lane").isArray() && !subPath.path("lane").isEmpty()
+			? text(subPath.path("lane").get(0), "name")
+			: "";
+		return new TransitLegResponse(
+			mode,
+			routeName,
+			text(subPath, "startName"),
+			text(subPath, "endName"),
+			number(subPath, "sectionTime"),
+			number(subPath, "distance")
+		);
+	}
+
+	private static int number(JsonNode node, String field) {
+		return node.path(field).asInt(0);
+	}
+
+	private static String text(JsonNode node, String field) {
+		JsonNode value = node.path(field);
+		return value.isValueNode() ? value.asText() : "";
+	}
+
+	private static List<JsonNode> elements(JsonNode node) {
+		List<JsonNode> result = new ArrayList<>();
+		if (node.isArray()) {
+			node.forEach(result::add);
+		} else if (node.isObject()) {
+			result.add(node);
+		}
+		return result;
+	}
+
+	private static TransitCoordinateResponse coordinate(
+		JsonNode node,
+		String longitudeField,
+		String latitudeField,
+		double longitudeOffset,
+		double latitudeOffset
+	) {
+		double longitude = node.path(longitudeField).asDouble(Double.NaN) + longitudeOffset;
+		double latitude = node.path(latitudeField).asDouble(Double.NaN) + latitudeOffset;
+		if (!Double.isFinite(longitude) || !Double.isFinite(latitude)
+			|| longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
+			return null;
+		}
+		return new TransitCoordinateResponse(latitude, longitude);
+	}
+}

@@ -6,9 +6,11 @@ import com.example.halfway.api.ApiDtos.GroupResponse;
 import com.example.halfway.api.ApiDtos.JoinGroupRequest;
 import com.example.halfway.api.ApiDtos.MeetingResponse;
 import com.example.halfway.api.ApiDtos.MemberResponse;
+import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
 import com.example.halfway.api.ApiDtos.RecommendationResponse;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
+import com.example.halfway.api.ApiDtos.TransitOptionResponse;
 import com.example.halfway.domain.AppUser;
 import com.example.halfway.domain.ConfirmedMeeting;
 import com.example.halfway.domain.GroupMember;
@@ -41,6 +43,7 @@ public class GroupService {
 	private final StartingLocationRepository locationRepository;
 	private final ConfirmedMeetingRepository meetingRepository;
 	private final PlaceCatalog placeCatalog;
+	private final OdsayTransitService odsayTransitService;
 
 	public GroupService(
 		UserRepository userRepository,
@@ -48,7 +51,8 @@ public class GroupService {
 		GroupMemberRepository memberRepository,
 		StartingLocationRepository locationRepository,
 		ConfirmedMeetingRepository meetingRepository,
-		PlaceCatalog placeCatalog
+		PlaceCatalog placeCatalog,
+		OdsayTransitService odsayTransitService
 	) {
 		this.userRepository = userRepository;
 		this.groupRepository = groupRepository;
@@ -56,6 +60,7 @@ public class GroupService {
 		this.locationRepository = locationRepository;
 		this.meetingRepository = meetingRepository;
 		this.placeCatalog = placeCatalog;
+		this.odsayTransitService = odsayTransitService;
 	}
 
 	@Transactional
@@ -98,7 +103,14 @@ public class GroupService {
 		GroupMember member = memberRepository.saveAndFlush(new GroupMember(room.getId(), user.getId()));
 		PlaceResponse start = placeCatalog.require(request.startPlaceId().trim());
 		locationRepository.save(new StartingLocation(member.getId(), start.name(), start.latitude(), start.longitude()));
+		room.recordActivity();
 		return toResponse(room, user.getId());
+	}
+
+	@Transactional
+	public void recordActivity(Long groupId, Long userId) {
+		requireMember(groupId, userId);
+		requireGroup(groupId).recordActivity();
 	}
 
 	@Transactional
@@ -112,6 +124,7 @@ public class GroupService {
 		AppUser user = userRepository.findById(userId)
 			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "사용자를 찾을 수 없습니다."));
 		GroupRoom room = requireGroup(groupId);
+		room.recordActivity();
 		return new MemberResponse(member.getId(), userId, user.getNickname(),
 			room.getHostUserId().equals(userId) ? "그룹장" : "멤버", place);
 	}
@@ -142,14 +155,48 @@ public class GroupService {
 		return recommendations;
 	}
 
+	public List<MemberTransitResponse> transitRoutes(Long groupId, double latitude, double longitude) {
+		if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "약속 위치 좌표가 올바르지 않습니다.");
+		}
+		requireGroup(groupId);
+		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
+		List<Long> memberIds = members.stream().map(GroupMember::getId).toList();
+		Map<Long, StartingLocation> locations = new HashMap<>();
+		locationRepository.findAllByMemberIdIn(memberIds)
+			.forEach(location -> locations.put(location.getMemberId(), location));
+		Map<Long, AppUser> users = new HashMap<>();
+		userRepository.findAllById(members.stream().map(GroupMember::getUserId).toList())
+			.forEach(user -> users.put(user.getId(), user));
+
+		return members.stream().map(member -> {
+			AppUser user = users.get(member.getUserId());
+			StartingLocation start = locations.get(member.getId());
+			List<TransitOptionResponse> options = start == null
+				? List.of()
+				: odsayTransitService.routes(start.getLatitude(), start.getLongitude(), latitude, longitude);
+			return new MemberTransitResponse(
+				member.getUserId(),
+				user.getNickname(),
+				start == null ? null : start.getName(),
+				options
+			);
+		}).toList();
+	}
+
 	@Transactional
-	public MeetingResponse confirmMeeting(Long groupId, ConfirmMeetingRequest request) {
+	public MeetingResponse confirmMeeting(Long groupId, Long userId, ConfirmMeetingRequest request) {
 		GroupRoom room = requireGroup(groupId);
+		requireMember(groupId, userId);
+		if (!room.getHostUserId().equals(userId)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "약속 위치는 그룹장만 변경할 수 있습니다.");
+		}
 		PlaceResponse place = resolvePlace(request.placeId(), request.name(), request.latitude(), request.longitude());
 		LocalDate date = request.date() == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : request.date();
 		ConfirmedMeeting meeting = new ConfirmedMeeting(
 			groupId, place.name(), place.latitude(), place.longitude(), date);
 		meetingRepository.save(meeting);
+		room.recordActivity();
 		return toMeetingResponse(room, meeting);
 	}
 

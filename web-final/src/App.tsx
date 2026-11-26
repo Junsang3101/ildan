@@ -1,10 +1,79 @@
 import { useEffect, useState, type JSX } from 'react'
 import HomeScreen from './screens/HomeScreen'
 import MapScreen from './screens/MapScreen'
-import GroupScreen, { loadGroups, type Group } from './screens/GroupScreen'
+import GroupScreen, { type Group } from './screens/GroupScreen'
 import { today, type Place } from './meeting'
+import {
+  confirmMeeting,
+  createGroup as createGroupRequest,
+  getGroup,
+  getGroups,
+  joinGroup as joinGroupRequest,
+  recordGroupActivity,
+  setStartLocation,
+  type ApiGroup,
+  type ApiPlace,
+} from './api'
 
 type Tab = 'home' | 'group'
+
+const USER_IDS_KEY = 'halfway.api.userIds.v1'
+const GROUP_COLORS = ['#F3AFC2', '#F4BDD0', '#F5C7D4', '#E3A0B5']
+const MEMBER_EMOJIS = ['🙂', '😊', '🤗', '😄', '😎', '🤓']
+
+function readUserIds() {
+  try {
+    const stored = localStorage.getItem(USER_IDS_KEY)
+    if (!stored) return { ids: {} as Record<string, number>, failed: false }
+    const parsed: unknown = JSON.parse(stored)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Stored user IDs are invalid')
+    }
+    const ids = Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, number] =>
+        Number.isSafeInteger(entry[1]) && Number(entry[1]) > 0),
+    )
+    return { ids, failed: false }
+  } catch {
+    return { ids: {} as Record<string, number>, failed: true }
+  }
+}
+
+function fromApiPlace(place: ApiPlace): Place {
+  return { name: place.name, lat: place.latitude, lng: place.longitude }
+}
+
+function fromApiGroup(group: ApiGroup, userIds: Record<string, number>): Group {
+  const id = String(group.id)
+  const userId = group.currentUserId ?? userIds[id]
+  const members = group.members.map((member, index) => ({
+    userId: member.userId,
+    name: member.name,
+    emoji: MEMBER_EMOJIS[index % MEMBER_EMOJIS.length],
+    role: member.role,
+    locationSet: member.start !== null,
+    start: member.start ? fromApiPlace(member.start) : undefined,
+    color: GROUP_COLORS[index % GROUP_COLORS.length],
+  }))
+  const ownIndex = userId ? members.findIndex((member) => member.userId === userId) : -1
+
+  return {
+    id,
+    inviteCode: group.inviteCode,
+    apiUserId: userId,
+    ownIndex: ownIndex >= 0 ? ownIndex : undefined,
+    name: group.name,
+    emoji: '👥',
+    memberCount: group.memberCount,
+    maxMembers: group.maxMembers,
+    lastPlace: group.lastPlace,
+    color: GROUP_COLORS[Number(group.id) % GROUP_COLORS.length],
+    members,
+    meeting: group.meeting
+      ? { place: fromApiPlace(group.meeting.place), date: group.meeting.date }
+      : undefined,
+  }
+}
 
 const NAV_ITEMS: { id: Tab; label: string; icon: (active: boolean) => JSX.Element }[] = [
   {
@@ -34,21 +103,112 @@ const NAV_ITEMS: { id: Tab; label: string; icon: (active: boolean) => JSX.Elemen
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
-  const [groups, setGroups] = useState(loadGroups)
+  const [initialIdentity] = useState(readUserIds)
+  const [userIds, setUserIds] = useState(initialIdentity.ids)
+  const [groups, setGroups] = useState<Group[]>([])
   const [selectedId, setSelectedId] = useState<string>()
   const [mapOpen, setMapOpen] = useState(false)
-  const [storageError, setStorageError] = useState(false)
+  const [storageError, setStorageError] = useState(initialIdentity.failed)
+  const [apiError, setApiError] = useState('')
+  const [loadingGroups, setLoadingGroups] = useState(true)
   const selected = groups.find((group) => group.id === selectedId)
+  const selectedGroupId = selected?.id
+  const selectedUserId = selected?.apiUserId
 
   useEffect(() => {
-    try { localStorage.setItem('halfway.styled.groups.v1', JSON.stringify(groups)) }
-    catch { setStorageError(true) }
-  }, [groups])
+    if (tab !== 'group' || !selectedGroupId || !selectedUserId) return
 
-  function changeGroup(group: Group) {
-    setGroups((current) => current.some((item) => item.id === group.id)
-      ? current.map((item) => item.id === group.id ? group : item)
-      : [...current, group])
+    let active = true
+    const sendHeartbeat = () => {
+      recordGroupActivity(selectedGroupId, selectedUserId)
+        .catch((error: unknown) => {
+          if (active) setApiError(error instanceof Error ? error.message : '그룹 접속 상태를 저장하지 못했습니다.')
+        })
+    }
+
+    sendHeartbeat()
+    const intervalId = window.setInterval(sendHeartbeat, 30_000)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [selectedGroupId, selectedUserId, tab])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_IDS_KEY, JSON.stringify(userIds))
+    } catch {
+      setStorageError(true)
+    }
+  }, [userIds])
+
+  useEffect(() => {
+    let active = true
+    setLoadingGroups(true)
+    const refreshGroups = () => {
+      getGroups()
+        .then((response) => {
+          if (active) {
+            setGroups(response.map((group) => fromApiGroup(group, userIds)))
+            setApiError('')
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) setApiError(error instanceof Error ? error.message : '서버에서 그룹을 불러오지 못했습니다.')
+        })
+        .finally(() => {
+          if (active) setLoadingGroups(false)
+        })
+    }
+
+    refreshGroups()
+    const intervalId = window.setInterval(refreshGroups, 60_000)
+    return () => {
+      active = false
+      window.clearInterval(intervalId)
+    }
+  }, [userIds])
+
+  async function createGroup(name: string, nickname: string) {
+    const response = await createGroupRequest(name, nickname)
+    if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
+    const id = String(response.id)
+    const nextUserIds = { ...userIds, [id]: response.currentUserId }
+    setUserIds(nextUserIds)
+    const group = fromApiGroup(response, nextUserIds)
+    setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
+    setApiError('')
+    return group
+  }
+
+  async function joinGroup(inviteCode: string, nickname: string, startPlaceId: string) {
+    const response = await joinGroupRequest(inviteCode, nickname, startPlaceId)
+    if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
+    const id = String(response.id)
+    const nextUserIds = { ...userIds, [id]: response.currentUserId }
+    setUserIds(nextUserIds)
+    const group = fromApiGroup(response, nextUserIds)
+    setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
+    setApiError('')
+    return group
+  }
+
+  async function changeGroup(group: Group) {
+    const ownMember = group.ownIndex === undefined ? undefined : group.members[group.ownIndex]
+    if (!group.apiUserId || !ownMember?.start) {
+      throw new Error('현재 멤버 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
+    }
+    await setStartLocation(group.id, group.apiUserId, ownMember.start)
+    const response = await getGroup(group.id)
+    setGroups((current) => current.map((item) =>
+      item.id === group.id ? fromApiGroup(response, userIds) : item))
+    setApiError('')
   }
 
   function openGroup(id: string) {
@@ -56,8 +216,14 @@ export default function App() {
     setSelectedId(id)
   }
 
-  function confirmPlace(place: Place) {
-    if (selected) changeGroup({ ...selected, meeting: { place, date: today() }, lastPlace: place.name })
+  async function confirmPlace(place: Place) {
+    if (!selected) return
+    if (!selected.apiUserId) throw new Error('현재 사용자 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
+    await confirmMeeting(selected.id, selected.apiUserId, place, today())
+    const response = await getGroup(selected.id)
+    setGroups((current) => current.map((item) =>
+      item.id === selected.id ? fromApiGroup(response, userIds) : item))
+    setApiError('')
   }
 
   function navigate(next: Tab) {
@@ -141,11 +307,21 @@ export default function App() {
 
         {/* Screen content */}
         <main className="screen-stage">
-          {storageError && <p role="alert">브라우저 저장을 사용할 수 없어요.</p>}
+          {storageError && <p role="alert">이 브라우저에 사용자 정보를 저장할 수 없어요. 새로고침하면 내 그룹을 다시 찾지 못할 수 있습니다.</p>}
+          {apiError && <p role="alert" className="m-4 rounded-xl bg-[#FFF0F5] p-3 text-sm text-[#A95774]">{apiError}</p>}
+          {loadingGroups && groups.length === 0 && <p role="status" className="p-5 text-sm text-[#6D5260]">서버에서 그룹을 불러오는 중...</p>}
           {tab === 'home' && <HomeScreen onNavigate={navigate} groups={groups} onOpenGroup={openGroup} />}
           {tab === 'group' && <>
             <div hidden={mapOpen} style={{ height: '100%' }}>
-              <GroupScreen groups={groups} selectedId={selectedId} onSelect={setSelectedId} onChange={changeGroup} onOpenMap={() => setMapOpen(true)} />
+              <GroupScreen
+                groups={groups}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onChange={changeGroup}
+                onCreateGroup={createGroup}
+                onJoinGroup={joinGroup}
+                onOpenMap={() => setMapOpen(true)}
+              />
             </div>
             {mapOpen && selected && <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
               <button type="button" onClick={() => setMapOpen(false)} style={{

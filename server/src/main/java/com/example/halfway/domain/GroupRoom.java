@@ -29,6 +29,9 @@ public class GroupRoom {
 	@Column(name = "created_at", nullable = false)
 	private LocalDateTime createdAt = LocalDateTime.now();
 
+	@Column(name = "last_activity_at")
+	private LocalDateTime lastActivityAt = LocalDateTime.now();
+
 	protected GroupRoom() {
 	}
 
@@ -52,5 +55,13 @@ public class GroupRoom {
 
 	public Long getHostUserId() {
 		return hostUserId;
+	}
+
+	public LocalDateTime getLastActivityAt() {
+		return lastActivityAt == null ? createdAt : lastActivityAt;
+	}
+
+	public void recordActivity() {
+		lastActivityAt = LocalDateTime.now();
 	}
 }
