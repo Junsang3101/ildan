@@ -263,7 +263,8 @@ export default function App() {
   }
 
   async function removeGroup(id: string) {
-    await deleteGroupRequest(id)
+    const group = groups.find((item) => item.id === id)
+    await deleteGroupRequest(id, group?.apiUserId)
     setGroups((current) => current.filter((group) => group.id !== id))
     setSelectedId(undefined)
     setMapOpen(false)

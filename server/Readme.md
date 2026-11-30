@@ -1,6 +1,6 @@
 # Half Way API 서버
 
-Spring Boot 4 / Java 21 기반 API입니다. 프로젝트의 UI 시제품에서 브라우저 `localStorage`와 샘플 데이터로 처리하던 그룹, 출발지, 중간 지점 추천, 약속 확정 기능을 MySQL에 저장하는 서버로 구현했습니다.
+Spring Boot 4.2 / Java 21 기반 API입니다. 프로젝트의 UI 시제품에서 브라우저 `localStorage`와 샘플 데이터로 처리하던 그룹, 출발지, 중간 지점 추천, 약속 확정 기능을 MySQL에 저장하는 서버로 구현했습니다.
 
 ## 실행
 

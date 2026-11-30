@@ -265,8 +265,9 @@ export function confirmMeeting(groupId: string, userId: number, place: Place, da
   })
 }
 
-export function deleteGroup(groupId: string) {
-  return request<void>(`/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' })
+export function deleteGroup(groupId: string, userId?: number) {
+  const headers = userId === undefined ? undefined : { 'X-User-Id': String(userId) }
+  return request<void>(`/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE', headers })
 }
 
 export function searchPlaces(query: string) {
