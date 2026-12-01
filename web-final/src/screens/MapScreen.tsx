@@ -4,12 +4,11 @@ import {
   getRecommendations,
   getSharedLocations,
   getTransitRoutes,
-  searchPlaces,
   updateSharedLocation,
   type ApiSharedLocation,
   type MemberTransitRoutes,
 } from '../api'
-import { loadKakaoMaps } from '../kakaoMaps'
+import { loadKakaoMaps, searchKakaoAddresses, searchKakaoPlaces } from '../kakaoMaps'
 import type { Place } from '../meeting'
 import type { Group } from './GroupScreen'
 
@@ -76,7 +75,10 @@ export default function MapScreen({
 }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
+  const [searchSequence, setSearchSequence] = useState(0)
   const [results, setResults] = useState<Place[]>([])
+  const [searchingPlaces, setSearchingPlaces] = useState(false)
+  const [searchError, setSearchError] = useState('')
   const [candidate, setCandidate] = useState<Place>()
   const [startCandidate, setStartCandidate] = useState<Place>()
   const [editingStartLocation, setEditingStartLocation] = useState(false)
@@ -739,21 +741,58 @@ export default function MapScreen({
     let active = true
     if (!search) {
       setResults([])
+      setSearchError('')
+      setSearchingPlaces(false)
       return () => { active = false }
     }
-    searchPlaces(search)
-      .then((response) => {
-        if (active) setResults(response.map((place) => ({
-          name: place.name,
-          lat: place.latitude,
-          lng: place.longitude,
-        })))
+    if (search.trim().length < 2) {
+      setResults([])
+      setSearchingPlaces(false)
+      return () => { active = false }
+    }
+    const apiKey = import.meta.env.VITE_KAKAO_MAP_APP_KEY?.trim()
+    if (!apiKey) {
+      setSearchingPlaces(false)
+      setSearchError('카카오 JavaScript 키가 설정되지 않아 장소를 검색할 수 없습니다.')
+      return () => { active = false }
+    }
+
+    setSearchingPlaces(true)
+    setSearchError('')
+    Promise.all([
+      searchKakaoPlaces(apiKey, search),
+      searchKakaoAddresses(apiKey, search),
+    ])
+      .then(([places, addresses]) => {
+        if (!active) return
+        const foundPlaces = [
+          ...places.map((place) => ({
+            name: place.place_name,
+            lat: Number(place.y),
+            lng: Number(place.x),
+            address: place.road_address_name || place.address_name,
+          })),
+          ...addresses.map((address) => ({
+            name: address.road_address?.address_name || address.address_name,
+            lat: Number(address.y),
+            lng: Number(address.x),
+            address: address.address?.address_name,
+          })),
+        ].filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
+        const uniquePlaces = [...new Map(
+          foundPlaces.map((place) => [`${place.lat.toFixed(6)},${place.lng.toFixed(6)}`, place]),
+        ).values()]
+        setResults(uniquePlaces)
+        if (!uniquePlaces.length) setSearchError('검색 결과가 없어요. 다른 장소명이나 주소로 검색해 보세요.')
       })
       .catch((error: unknown) => {
-        if (active) setApiError(error instanceof Error ? error.message : '장소 검색에 실패했습니다.')
+        if (active) setSearchError(error instanceof Error ? error.message : '장소 검색에 실패했습니다.')
+      })
+      .finally(() => {
+        if (active) setSearchingPlaces(false)
       })
     return () => { active = false }
-  }, [search])
+  }, [search, searchSequence])
 
   async function saveMeeting() {
     if (!candidate) return
@@ -822,7 +861,19 @@ export default function MapScreen({
   return (
     <div className="map-screen" style={{ height: '100%', display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <div className="map-toolbar" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, padding: '14px 16px' }}>
-        <form onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()) }} style={{
+        <form onSubmit={(event) => {
+          event.preventDefault()
+          const keyword = query.trim()
+          if (keyword.length < 2) {
+            setSearchError('장소명이나 주소를 두 글자 이상 입력해 주세요.')
+            setSearch(keyword)
+            return
+          }
+          setResults([])
+          setSearchError('')
+          setSearch(keyword)
+          setSearchSequence((sequence) => sequence + 1)
+        }} style={{
           display: 'flex', alignItems: 'center', gap: 8, background: '#fff', borderRadius: 14, padding: '10px 14px',
           boxShadow: '0 4px 16px rgba(75,52,64,0.12)', border: '1px solid #FFF0F5',
         }}>
@@ -830,9 +881,16 @@ export default function MapScreen({
             <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
           </svg>
           <input className="min-w-0 flex-1 text-sm" aria-label={editingStartLocation ? '출발지 검색' : '약속 장소 검색'}
-            placeholder={editingStartLocation ? '출발지 검색' : '약속 장소 검색'} value={query}
-            onChange={(event) => { setQuery(event.target.value); if (!event.target.value.trim()) setSearch('') }} />
-          <button type="submit" disabled={!query.trim()} className="text-sm font-semibold text-[#A95774]">검색</button>
+            placeholder={editingStartLocation ? '출발지나 주소 검색' : '약속 장소나 주소 검색'} value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setSearch('')
+              setResults([])
+              setSearchError('')
+            }} />
+          <button type="submit" disabled={!query.trim() || searchingPlaces} className="text-sm font-semibold text-[#A95774]">
+            {searchingPlaces ? '검색 중' : '검색'}
+          </button>
         </form>
         <div className="mt-2 flex rounded-xl bg-white p-1 shadow">
           <button type="button" onClick={() => {
@@ -879,9 +937,16 @@ export default function MapScreen({
           {sharedLocationError}
         </p>}
         {search && <div className="mt-2 max-h-32 overflow-auto rounded-xl bg-white px-3 py-2 text-sm">
-          {results.length ? results.map((place) => <button type="button" className="block py-1 disabled:opacity-50" key={place.name}
+          {searchingPlaces && <p role="status">장소와 주소를 검색하고 있어요...</p>}
+          {!searchingPlaces && results.map((place) => <button type="button"
+            className="block w-full py-1 text-left disabled:opacity-50"
+            key={`${place.name}:${place.lat}:${place.lng}`}
             disabled={editingStartLocation ? !canEditStartLocation : !isHost}
-            onClick={() => chooseSearchResult(place)}>{place.name}</button>) : <p role="status">검색 결과가 없어요.</p>}
+            onClick={() => chooseSearchResult(place)}>
+            <span className="block">{place.name}</span>
+            {place.address && place.address !== place.name && <span className="block text-xs text-[#8A7180]">{place.address}</span>}
+          </button>)}
+          {!searchingPlaces && searchError && <p role="alert" className="text-[#A95774]">{searchError}</p>}
           {!editingStartLocation && !isHost && <p className="py-1 text-xs text-[#A95774]">약속 장소 선택과 이동은 방장만 할 수 있어요.</p>}
         </div>}
         {apiError && <p role="alert" className="mt-2 rounded-xl bg-white p-2 text-sm text-[#A95774]">{apiError}</p>}
