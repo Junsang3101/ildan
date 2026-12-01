@@ -95,6 +95,7 @@ DROP TABLE IF EXISTS `rooms`;
 CREATE TABLE `rooms` (
   `room_id` bigint NOT NULL AUTO_INCREMENT,
   `room_name` varchar(100) NOT NULL,
+  `meeting_date` date DEFAULT NULL,
   `invite_code` varchar(50) NOT NULL,
   `host_user_id` bigint NOT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,

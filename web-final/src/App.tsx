@@ -6,7 +6,7 @@ import { today, type Place } from './meeting'
 import {
   confirmMeeting,
   createGroup as createGroupRequest,
-  deleteGroup as deleteGroupRequest,
+  leaveGroup as deleteGroupRequest,
   getCurrentUser,
   getGroup,
   getGroups,
@@ -75,6 +75,7 @@ function fromApiGroup(
     isAuthenticated,
     ownIndex: ownIndex >= 0 ? ownIndex : undefined,
     name: group.name,
+    meetingDate: group.meetingDate ?? undefined,
     emoji: '👥',
     memberCount: group.memberCount,
     maxMembers: group.maxMembers,
@@ -219,8 +220,8 @@ export default function App() {
     }
   }, [authLoading, guestTokens, currentUser?.id])
 
-  async function createGroup(name: string, nickname: string) {
-    const response = await createGroupRequest(name, nickname)
+  async function createGroup(name: string, nickname: string, date: string) {
+    const response = await createGroupRequest(name, nickname, date)
     if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
     const id = String(response.id)
     const guestAccessToken = response.guestAccessToken ?? undefined
@@ -265,7 +266,7 @@ export default function App() {
   async function confirmPlace(place: Place) {
     if (!selected) return
     if (!selected.apiUserId) throw new Error('현재 사용자 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
-    await confirmMeeting(selected.id, selected.apiGuestToken, place, today())
+    await confirmMeeting(selected.id, selected.apiGuestToken, place, selected.meetingDate ?? selected.meeting?.date ?? today())
     const response = await getGroup(selected.id, selected.apiGuestToken)
     setGroups((current) => current.map((item) =>
       item.id === selected.id

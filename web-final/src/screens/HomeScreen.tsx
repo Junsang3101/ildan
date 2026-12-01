@@ -18,12 +18,6 @@ interface Props {
   guestTokens: Record<string, string>
 }
 
-const FEATURE_CARDS = [
-  { icon: '👥', label: '그룹 만들기', color: '#FFF0F5', iconBg: '#F3AFC2', tab: 'group' as Tab },
-  { icon: '⭐', label: '장소 추천', color: '#FFF2F6', iconBg: '#F5C7D4', tab: 'group' as Tab },
-  { icon: '📍', label: '내 위치', color: '#FFF0F4', iconBg: '#F2AFC2', tab: 'group' as Tab },
-  { icon: '🗺', label: '지도 탐색', color: '#FFF2F6', iconBg: '#F4BDD0', tab: 'group' as Tab },
-]
 
 export default function HomeScreen({
   onNavigate, groups, onOpenGroup, currentUser, authLoading, googleLoginEnabled, authBusy,
@@ -78,6 +72,7 @@ export default function HomeScreen({
     return () => { active = false }
   }, [search])
   const latest = meetings[meetings.length - 1]
+  const pending = groups.filter(group => group.meetingDate === currentDate && !group.meeting)
   const hasMeeting = Boolean(latest)
   const groupResults = search ? groups.filter((group) => group.name.toLowerCase().includes(search.toLowerCase())) : []
 
@@ -148,11 +143,12 @@ export default function HomeScreen({
             <span style={{ fontSize: 17, fontWeight: 700, color: '#4B3440' }}>오늘의 약속</span>
             <button type="button" aria-expanded={showAll} onClick={() => setShowAll((open) => !open)} style={{ fontSize: 13, color: '#A95774', fontWeight: 600 }}>{showAll ? '접기' : '전체 보기'}</button>
           </div>
+          {pending.map(group => <button key={group.id} type="button" className="mb-2 block w-full rounded-xl bg-white p-3 text-left" onClick={() => onOpenGroup(group.id)}>{group.name} · 약속 장소 미정</button>)}
           {meetingError && <p role="alert" className="mb-2 text-sm text-[#A95774]">{meetingError}</p>}
 
           {showAll ? <div className="rounded-2xl border border-[#FFF0F5] bg-white p-4">
             {meetings.length ? meetings.map((meeting) => <button type="button" key={meeting.groupId} className="block w-full py-2 text-left" onClick={() => onOpenGroup(String(meeting.groupId))}>{meeting.groupName} · {meeting.place.name}</button>)
-              : <p role="status">오늘 확정한 약속이 없어요.</p>}
+              : <p role="status">오늘 확정된 장소가 없어요.</p>}
           </div> : hasMeeting ? (
             <div style={{
               background: '#fff', borderRadius: 20, overflow: 'hidden',
@@ -239,7 +235,7 @@ export default function HomeScreen({
             }}>
               <div style={{ fontSize: 40, marginBottom: 10 }}>📅</div>
               <div style={{ color: '#A48695', fontSize: 15, fontWeight: 500, marginBottom: 14 }}>
-                아직 오늘의 약속이 없어요
+                {pending.length ? "약속 장소를 정해 주세요" : "아직 오늘의 약속이 없어요"}
               </div>
               <button type="button" onClick={() => onNavigate('group')} style={{
                 background: '#F3AFC2', color: '#fff', border: 'none',
@@ -250,37 +246,6 @@ export default function HomeScreen({
               </button>
             </div>
           )}
-        </div>
-
-        {/* Feature cards */}
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ fontSize: 17, fontWeight: 700, color: '#4B3440', marginBottom: 12 }}>
-            빠른 메뉴
-          </div>
-          <div className="quick-menu-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            {FEATURE_CARDS.map((card) => (
-              <button
-                key={card.label}
-                onClick={() => onNavigate(card.tab)}
-                className="card-press"
-                style={{
-                  background: '#fff', border: '1px solid #FFF0F5', borderRadius: 16,
-                  padding: '16px 14px', textAlign: 'left', cursor: 'pointer',
-                  boxShadow: '0 2px 10px rgba(243,175,194,0.08)',
-                  display: 'flex', alignItems: 'center', gap: 12,
-                  fontFamily: 'Noto Sans KR, sans-serif'
-                }}>
-                <div style={{
-                  width: 40, height: 40, borderRadius: 12,
-                  background: card.color, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 20
-                }}>
-                  {card.icon}
-                </div>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#4B3440' }}>{card.label}</span>
-              </button>
-            ))}
-          </div>
         </div>
 
         <details style={{ marginBottom: 24, background: '#fff', borderRadius: 14, padding: '14px 16px', border: '1px solid #FFF0F5' }}>

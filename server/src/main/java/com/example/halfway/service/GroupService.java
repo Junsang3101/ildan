@@ -90,6 +90,7 @@ public class GroupService {
 		}
 		String inviteCode = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
 		GroupRoom room = groupRepository.saveAndFlush(new GroupRoom(request.name().trim(), inviteCode, user.getId()));
+		room.setMeetingDate(request.date());
 		memberRepository.save(new GroupMember(room.getId(), user.getId()));
 		return toResponse(room, user.getId(), guestAccessToken);
 	}
@@ -285,20 +286,40 @@ public class GroupService {
 			AppUser user = users.get(member.getUserId());
 			StartingLocation start = locations.get(member.getId());
 			boolean useCurrentLocation = hasCurrentLocation && currentUserId.equals(member.getUserId());
-			List<TransitOptionResponse> options = start == null && !useCurrentLocation
+			List<TransitOptionResponse> options;
+			String error = null;
+			try { options = start == null && !useCurrentLocation
 				? List.of()
 				: odsayTransitService.routes(
 					useCurrentLocation ? currentStartLatitude : start.getLatitude(),
 					useCurrentLocation ? currentStartLongitude : start.getLongitude(),
 					latitude,
 					longitude);
+			} catch (ApiException exception) {
+				options = List.of();
+				error = "대중교통 경로 조회 실패: 서버 또는 ODsay 응답을 확인해 주세요.";
+			}
 			return new MemberTransitResponse(
 				member.getUserId(),
 				user.getNickname(),
 				useCurrentLocation ? "현재 위치" : start == null ? null : start.getName(),
-				options
+				options, error
 			);
 		}).toList();
+	}
+
+	@Transactional
+	public void leaveGroup(Long groupId, Long userId) {
+		GroupRoom room = requireGroup(groupId);
+		GroupMember member = requireMember(groupId, userId);
+		if (room.getHostUserId().equals(userId)) {
+			deleteGroup(groupId, userId);
+			return;
+		}
+		locationRepository.deleteAllByMemberIdIn(List.of(member.getId()));
+		memberRepository.delete(member);
+		liveLocationRegistry.remove(groupId, userId);
+		room.recordActivity();
 	}
 
 	@Transactional
@@ -327,7 +348,7 @@ public class GroupService {
 			throw new ApiException(HttpStatus.FORBIDDEN, "약속 위치는 그룹장만 변경할 수 있습니다.");
 		}
 		PlaceResponse place = resolvePlace(request.placeId(), request.name(), request.latitude(), request.longitude());
-		LocalDate date = request.date() == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : request.date();
+		LocalDate date = room.getMeetingDate() != null ? room.getMeetingDate() : request.date() == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : request.date();
 		ConfirmedMeeting meeting = new ConfirmedMeeting(
 			groupId, place.name(), place.latitude(), place.longitude(), date);
 		meetingRepository.save(meeting);
@@ -384,7 +405,7 @@ public class GroupService {
 		String lastPlace = meeting == null ? "" : meeting.getName();
 		return new GroupResponse(room.getId(), room.getName(), room.getInviteCode(), currentUserId,
 			members.size(), MAX_MEMBERS, lastPlace, memberResponses,
-			meeting == null ? null : toMeetingResponse(room, meeting), guestAccessToken);
+			meeting == null ? null : toMeetingResponse(room, meeting), guestAccessToken, room.getMeetingDate());
 	}
 
 	private MeetingResponse toMeetingResponse(GroupRoom room, ConfirmedMeeting meeting) {

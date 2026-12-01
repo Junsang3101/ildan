@@ -32,6 +32,7 @@ export interface ApiGroup {
   maxMembers: number
   lastPlace: string
   members: ApiMember[]
+  meetingDate?: string | null
   meeting: ApiMeeting | null
 }
 
@@ -92,6 +93,7 @@ export interface MemberTransitRoutes {
   userId: number
   memberName: string
   startPlaceName: string | null
+  error?: string | null
   options: TransitOption[]
 }
 
@@ -201,10 +203,10 @@ export function getGroup(groupId: string, guestAccessToken?: string) {
   })
 }
 
-export function createGroup(name: string, nickname: string) {
+export function createGroup(name: string, nickname: string, date: string) {
   return request<ApiGroup>('/groups', {
     method: 'POST',
-    body: JSON.stringify({ name, nickname }),
+    body: JSON.stringify({ name, nickname, date }),
   })
 }
 
@@ -300,6 +302,10 @@ export function confirmMeeting(
       date,
     }),
   })
+}
+
+export function leaveGroup(groupId: string, guestAccessToken?: string) {
+  return request<void>(`/groups/${encodeURIComponent(groupId)}/members/me`, { method: 'DELETE', headers: guestTokenHeaders(guestAccessToken) })
 }
 
 export function deleteGroup(groupId: string, guestAccessToken?: string) {

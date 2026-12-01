@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "rooms")
@@ -31,6 +32,12 @@ public class GroupRoom {
 
 	@Column(name = "last_activity_at")
 	private LocalDateTime lastActivityAt = LocalDateTime.now();
+
+	@Column(name = "meeting_date")
+	private LocalDate meetingDate;
+
+	public LocalDate getMeetingDate() { return meetingDate; }
+	public void setMeetingDate(LocalDate date) { this.meetingDate = date; }
 
 	protected GroupRoom() {
 	}

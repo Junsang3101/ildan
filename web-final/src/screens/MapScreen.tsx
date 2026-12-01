@@ -102,6 +102,7 @@ export default function MapScreen({
   const [savingMeeting, setSavingMeeting] = useState(false)
   const [savingStartLocation, setSavingStartLocation] = useState(false)
   const [startLocationError, setStartLocationError] = useState('')
+  const canPreview = group.ownIndex !== undefined && Boolean(group.members[group.ownIndex])
   const isHost = group.ownIndex !== undefined && group.members[group.ownIndex]?.role === '그룹장'
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<KakaoMap | null>(null)
@@ -120,6 +121,7 @@ export default function MapScreen({
   const memberLabelsRef = useRef<KakaoCustomOverlay[]>([])
   const recommendationMarkersRef = useRef<KakaoMarker[]>([])
   const recommendationLabelsRef = useRef<KakaoCustomOverlay[]>([])
+  const fittedMapRef = useRef<unknown>(null)
   const transitPolylinesRef = useRef<KakaoPolyline[]>([])
   const lastSelectionRef = useRef('')
   const selected = candidate ?? group.meeting?.place
@@ -322,7 +324,7 @@ export default function MapScreen({
         const marker = new maps.Marker({
           position: center,
           title: selected?.name ?? '장소 핀',
-          draggable: isHost && !editingStartLocation,
+          draggable: canPreview && !editingStartLocation,
         })
         const meetingLabel = createMapLabel(selected ? `약속 · ${selected.name}` : '약속 위치', '#D97A98')
         meetingLabelTextRef.current = meetingLabel.text
@@ -346,7 +348,7 @@ export default function MapScreen({
             setStartLocationError('')
             return
           }
-          if (!isHost || hasMeetingPinRef.current) return
+          if (!canPreview || hasMeetingPinRef.current) return
           hasMeetingPinRef.current = true
           setCandidate({
             name: '핀으로 지정한 위치',
@@ -354,7 +356,7 @@ export default function MapScreen({
             lng: event.latLng.getLng(),
           })
         })
-        if (isHost) {
+        if (canPreview) {
           maps.event.addListener(marker, 'dragstart', () => {
             ghostPinRef.current?.setMap(null)
             ghostPinRef.current = new maps.CustomOverlay({
@@ -418,8 +420,8 @@ export default function MapScreen({
   }, [group.id])
 
   useEffect(() => {
-    selectedMarkerRef.current?.setDraggable(isHost && !editingStartLocation)
-  }, [editingStartLocation, isHost, mapReady])
+    selectedMarkerRef.current?.setDraggable(canPreview && !editingStartLocation)
+  }, [editingStartLocation, canPreview, mapReady])
 
   useEffect(() => {
     const map = mapRef.current
@@ -483,7 +485,7 @@ export default function MapScreen({
       bounds.extend(new maps.LatLng(selected.lat, selected.lng))
       boundsCount += 1
     }
-    if (boundsCount > 0) map.setBounds(bounds)
+    if (boundsCount > 0 && fittedMapRef.current !== map) { map.setBounds(bounds); fittedMapRef.current = map }
 
     return () => {
       memberMarkersRef.current.forEach((marker) => marker.setMap(null))
@@ -601,7 +603,7 @@ export default function MapScreen({
     label.setMap(map)
     const selection = `${selected.name}:${selected.lat}:${selected.lng}`
     if (selection !== lastSelectionRef.current) {
-      map.setCenter(position)
+      if (selected.name !== '핀으로 지정한 위치') map.setCenter(position)
       lastSelectionRef.current = selection
     }
   }, [mapReady, selected?.lat, selected?.lng, selected?.name])
@@ -854,7 +856,7 @@ export default function MapScreen({
   }
 
   function preview(place: Place) {
-    if (!isHost) return
+    if (!canPreview) return
     hasMeetingPinRef.current = true
     setCandidate(place)
   }
@@ -942,13 +944,13 @@ export default function MapScreen({
           {!searchingPlaces && results.map((place) => <button type="button"
             className="block w-full py-1 text-left disabled:opacity-50"
             key={`${place.name}:${place.lat}:${place.lng}`}
-            disabled={editingStartLocation ? !canEditStartLocation : !isHost}
+            disabled={editingStartLocation ? !canEditStartLocation : !canPreview}
             onClick={() => chooseSearchResult(place)}>
             <span className="block">{place.name}</span>
             {place.address && place.address !== place.name && <span className="block text-xs text-[#8A7180]">{place.address}</span>}
           </button>)}
           {!searchingPlaces && searchError && <p role="alert" className="text-[#A95774]">{searchError}</p>}
-          {!editingStartLocation && !isHost && <p className="py-1 text-xs text-[#A95774]">약속 장소 선택과 이동은 방장만 할 수 있어요.</p>}
+          {!editingStartLocation && !isHost && <p className="py-1 text-xs text-[#A95774]">장소 추천과 핀 이동은 가능하며 최종 저장은 방장만 할 수 있어요.</p>}
         </div>}
         {apiError && <p role="alert" className="mt-2 rounded-xl bg-white p-2 text-sm text-[#A95774]">{apiError}</p>}
       </div>
@@ -960,7 +962,7 @@ export default function MapScreen({
         {!mapError && <p className="absolute bottom-3 left-3 z-[1] rounded-lg bg-white/90 px-2 py-1 text-xs text-[#6D5260]">
           {editingStartLocation
             ? '출발지 모드: 지도를 누르거나 내 출발지 핀을 드래그하세요'
-            : !isHost
+            : !canPreview
             ? '약속 핀과 멤버 출발지를 확인할 수 있어요'
             : selected
               ? '약속 핀을 드래그해 옮기세요. 지도 클릭은 핀 생성 때만 사용돼요'
@@ -998,7 +1000,7 @@ export default function MapScreen({
           ].map((label) => <span key={label} className="rounded-xl bg-[#FFF0F5] px-3 py-2 text-xs font-bold text-[#A95774]">{label}</span>)}
         </div>
         {!editingStartLocation && <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" className="disabled:opacity-50" disabled={!isHost || !recommendations.length} onClick={() => {
+          <button type="button" className="disabled:opacity-50" disabled={!canPreview || !recommendations.length} onClick={() => {
             const next = (index + 1) % recommendations.length
             setIndex(next)
             preview(recommendations[next])
@@ -1054,7 +1056,8 @@ export default function MapScreen({
                 <span className="ml-1 font-normal text-[#6D5260]">· {member.startPlaceName ?? '출발지 미설정'}</span>
               </h4>
               {!member.startPlaceName && <p className="text-xs text-[#6D5260]">그룹 화면에서 출발지를 설정해 주세요.</p>}
-              {member.startPlaceName && member.options.length === 0 && (
+              {member.error && <p role="alert" className="text-xs text-[#A95774]">{member.error}</p>}
+              {!member.error && member.startPlaceName && member.options.length === 0 && (
                 <p className="text-xs text-[#6D5260]">조회 가능한 대중교통 경로가 없습니다.</p>
               )}
               {member.options[0] && member.options[0].mapLines.length === 0 && (
@@ -1093,7 +1096,7 @@ export default function MapScreen({
           ))}
         </section>
         {selected && !editingStartLocation && <p className="mt-2 text-sm font-semibold text-[#A95774]">
-          📍{isHost ? '약속 핀을 움직인 뒤 저장하세요' : '약속 위치는 방장만 변경할 수 있어요'}
+          📍{isHost ? '약속 핀을 움직인 뒤 저장하세요' : '핀을 이동해 비교할 수 있어요. 최종 저장은 방장만 가능해요.'}
         </p>}
       </div>
     </div>

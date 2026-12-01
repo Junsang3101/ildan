@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { searchKakaoAddresses, searchKakaoPlaces } from '../kakaoMaps'
-import type { Place } from '../meeting'
+import { today, type Place } from '../meeting'
 
 export interface Member {
   name: string
@@ -18,6 +18,7 @@ export interface Group {
   apiGuestToken?: string
   isAuthenticated?: boolean
   inviteCode?: string
+  meetingDate?: string
   meeting?: { place: Place; date: string }
   id: string
   name: string
@@ -36,7 +37,7 @@ export default function GroupScreen({
   selectedId?: string
   onSelect: (id?: string) => void
   onChange: (group: Group) => Promise<void>
-  onCreateGroup: (name: string, nickname: string) => Promise<Group>
+  onCreateGroup: (name: string, nickname: string, date: string) => Promise<Group>
   onJoinGroup: (inviteCode: string, nickname: string, start: Place) => Promise<Group>
   onOpenMap: () => void
   onDeleteGroup: (id: string) => Promise<void>
@@ -47,6 +48,7 @@ export default function GroupScreen({
 
   const dialog = useRef<HTMLDialogElement>(null)
   const [roomName, setRoomName] = useState('')
+  const [meetingDate, setMeetingDate] = useState(today)
   const [message, setMessage] = useState('')
   const [joinOpen, setJoinOpen] = useState(false)
   const [inviteCode, setInviteCode] = useState('')
@@ -92,7 +94,7 @@ export default function GroupScreen({
     setSubmitting(true)
     setMessage('')
     try {
-      const group = await onCreateGroup(name, nickname.trim())
+      const group = await onCreateGroup(name, nickname.trim(), meetingDate)
       dialog.current?.close()
       onSelect(group.id)
     } catch (error) {
@@ -149,6 +151,7 @@ export default function GroupScreen({
           <label className="flex flex-col gap-2">방장 닉네임
             <input required maxLength={4} value={nickname} onChange={(event) => setNickname(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2" />
           </label>
+          <label className="flex flex-col gap-2">약속 날짜<input required type="date" value={meetingDate} onChange={event => setMeetingDate(event.target.value)} className="rounded-xl border border-[#F1D9E3] px-3 py-2" /></label>
           {message && <p role="status">{message}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className="rounded-xl border px-4 py-2" onClick={() => dialog.current?.close()}>취소</button>
@@ -307,7 +310,7 @@ function LocationPicker({
   const [loadingLocation, setLoadingLocation] = useState(false)
   const [error, setError] = useState('')
 
-  async function search(mode: 'place' | 'address') {
+  async function search(mode: 'place' | 'address' | 'both') {
     const keyword = query.trim()
     if (keyword.length < 2) {
       setError('장소나 주소를 두 글자 이상 입력해 주세요.')
@@ -320,7 +323,7 @@ function LocationPicker({
     setLoading(true)
     setError('')
     try {
-      const places = mode === 'place'
+      const places = mode === 'both' ? (await Promise.allSettled([searchKakaoPlaces(apiKey, keyword).then(items => items.map(place => ({name: place.place_name, lat: Number(place.y), lng: Number(place.x), address: place.road_address_name || place.address_name}))), searchKakaoAddresses(apiKey, keyword).then(items => items.map(address => ({name: address.road_address?.address_name || address.address_name, lat: Number(address.y), lng: Number(address.x), address: address.address?.address_name})))] )).flatMap(result => result.status === 'fulfilled' ? result.value : []) : mode === 'place'
         ? (await searchKakaoPlaces(apiKey, keyword)).map((place) => ({
           name: place.place_name,
           lat: Number(place.y),
@@ -386,7 +389,7 @@ function LocationPicker({
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault()
-                void search('place')
+                void search(label === '출발지 검색' ? 'both' : 'place')
               }
             }}
             onChange={(event) => {
@@ -396,14 +399,14 @@ function LocationPicker({
             }}
             className="min-w-0 flex-1 rounded-xl border border-[#F1D9E3] px-3 py-2"
           />
-          <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search('place') }}
+          <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search(label === '출발지 검색' ? 'both' : 'place') }}
             className="rounded-xl border border-[#F1D9E3] px-3 py-2 disabled:opacity-50">
-            장소
+            {label === '출발지 검색' ? '검색' : '장소'}
           </button>
-          <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search('address') }}
+          {label !== '출발지 검색' && <button type="button" disabled={loading || query.trim().length < 2} onClick={() => { void search('address') }}
             className="rounded-xl border border-[#F1D9E3] px-3 py-2 disabled:opacity-50">
             주소
-          </button>
+          </button>}
         </div>
       </label>
       <button type="button" disabled={loadingLocation} onClick={useCurrentLocation}
@@ -634,27 +637,27 @@ function GroupDetail({
             color: '#D97A98', fontSize: 15, fontWeight: 700, cursor: 'pointer',
             fontFamily: 'Noto Sans KR, sans-serif'
           }}>
-            🗺 그룹 위치 확인
+            🗺 약속 장소 정하기
           </button>
-          {group.isAuthenticated && ownMember?.role === '그룹장' && <button
+          {ownMember && <button
             type="button"
             disabled={deleting}
             onClick={async () => {
-              if (!window.confirm('이 그룹과 그룹의 약속 정보를 삭제할까요?')) return
+              if (!window.confirm(ownMember.role === '그룹장' ? '방장이 나가면 그룹과 약속 정보가 모두 삭제됩니다. 나갈까요?' : '그룹에서 나갈까요?')) return
               setDeleting(true)
               setDeleteError('')
               try {
                 await onDeleteGroup(group.id)
                 onBack()
               } catch (error) {
-                setDeleteError(error instanceof Error ? error.message : '그룹 삭제에 실패했습니다.')
+                setDeleteError(error instanceof Error ? error.message : '그룹에서 나가지 못했습니다.')
               } finally {
                 setDeleting(false)
               }
             }}
             className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-bold text-red-600 disabled:opacity-50"
           >
-            {deleting ? '삭제 중...' : '그룹 삭제'}
+            {deleting ? '나가는 중...' : '그룹에서 나가기'}
           </button>}
           {deleteError && <p role="alert" className="text-sm text-red-600">{deleteError}</p>}
         </div>

@@ -15,8 +15,10 @@ public final class ApiDtos {
 
 	public record CreateGroupRequest(
 		@NotBlank @Size(max = 100) String name,
-		@NotBlank @Size(max = 50) String nickname
+		@NotBlank @Size(max = 50) String nickname,
+		LocalDate date
 	) {
+		public CreateGroupRequest(String name, String nickname) { this(name, nickname, null); }
 	}
 
 	public record JoinGroupRequest(
@@ -102,7 +104,8 @@ public final class ApiDtos {
 		String lastPlace,
 		List<MemberResponse> members,
 		MeetingResponse meeting,
-		String guestAccessToken
+		String guestAccessToken,
+		LocalDate meetingDate
 	) {
 	}
 
@@ -144,8 +147,10 @@ public final class ApiDtos {
 		Long userId,
 		String memberName,
 		String startPlaceName,
-		List<TransitOptionResponse> options
+		List<TransitOptionResponse> options,
+		String error
 	) {
+		public MemberTransitResponse(Long userId, String memberName, String startPlaceName, List<TransitOptionResponse> options) { this(userId, memberName, startPlaceName, options, null); }
 	}
 
 	public record ErrorResponse(String error) {

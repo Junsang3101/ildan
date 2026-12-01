@@ -38,8 +38,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1")
 public class GroupController {
-	private static final System.Logger LOGGER = System.getLogger(GroupController.class.getName());
-
 	private final GroupService groupService;
 	private final PlaceCatalog placeCatalog;
 	private final GoogleAccountService googleAccountService;
@@ -143,7 +141,6 @@ public class GroupController {
 		@RequestParam(required = false) Double startLatitude,
 		@RequestParam(required = false) Double startLongitude
 	) {
-		LOGGER.log(System.Logger.Level.INFO, "Transit-routes request reached Spring MVC.");
 		return groupService.transitRoutes(
 			groupId,
 			latitude,
@@ -161,6 +158,13 @@ public class GroupController {
 	) {
 		return groupService.confirmMeeting(
 			groupId, googleAccountService.requireUserId(guestAccessToken), request);
+	}
+
+	@DeleteMapping("/groups/{groupId}/members/me")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void leaveGroup(@PathVariable Long groupId,
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken) {
+		groupService.leaveGroup(groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@DeleteMapping("/groups/{groupId}")
