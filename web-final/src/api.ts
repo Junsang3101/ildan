@@ -98,7 +98,11 @@ export function getMeetings(date: string) {
   return request<ApiMeeting[]>(`/meetings?date=${encodeURIComponent(date)}`)
 }
 
-const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '')
+const API_ORIGIN = (
+  import.meta.env.API_PUBLIC_URL
+  || import.meta.env.VITE_API_BASE_URL
+  || 'http://localhost:8080'
+).replace(/\/$/, '')
 const API_BASE_URL = `${API_ORIGIN}/api/v1`
 let csrfToken: string | undefined
 let csrfTokenRequest: Promise<string> | undefined

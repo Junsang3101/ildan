@@ -21,7 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.cors.allowed-origins=https://meet.example")
 class SecurityApiTests {
 	@Autowired
 	private WebApplicationContext context;
@@ -70,5 +70,13 @@ class SecurityApiTests {
 		mockMvc.perform(get("/oauth2/authorization/google"))
 			.andExpect(status().is3xxRedirection())
 			.andExpect(header().string("Location", containsString("accounts.google.com")));
+	}
+
+	@Test
+	void allowsConfiguredFrontendOriginWithCredentials() throws Exception {
+		mockMvc.perform(get("/api/v1/auth/me").header("Origin", "https://meet.example"))
+			.andExpect(status().isNoContent())
+			.andExpect(header().string("Access-Control-Allow-Origin", "https://meet.example"))
+			.andExpect(header().string("Access-Control-Allow-Credentials", "true"));
 	}
 }

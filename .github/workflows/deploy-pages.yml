@@ -1,0 +1,64 @@
+name: Deploy frontend to GitHub Pages
+
+on:
+  push:
+    branches:
+      - server-branch_1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web-final/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web-final
+        run: npm ci
+
+      - name: Build website
+        working-directory: web-final
+        env:
+          API_PUBLIC_URL: ${{ vars.API_PUBLIC_URL }}
+          VITE_WEB_BASE_PATH: ${{ vars.VITE_WEB_BASE_PATH || '/ildan/' }}
+          VITE_KAKAO_MAP_APP_KEY: ${{ vars.VITE_KAKAO_MAP_APP_KEY }}
+        run: |
+          if [ -z "$API_PUBLIC_URL" ]; then
+            echo "Set the API_PUBLIC_URL repository variable to the public backend URL."
+            exit 1
+          fi
+          npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-final/docs
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

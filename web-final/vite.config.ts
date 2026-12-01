@@ -5,22 +5,21 @@ import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json' with { type: 'json' }
 
-// GitHub Pages 배포 주소: https://junsang3101.github.io/ildan/
-const GITHUB_PAGES_BASE = '/ildan/'
-
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
   const envDirectory = path.resolve(import.meta.dirname, '..')
   const env = loadEnv(mode, envDirectory, '')
-
-  // GitHub Pages 배포용으로 기존 FIGMA_PUBLIC_URL 환경변수 분기는 주석 처리
-  // const basePath = env.FIGMA_PUBLIC_URL ? `${env.FIGMA_PUBLIC_URL}/` : '/'
+  const configuredBasePath = env.VITE_WEB_BASE_PATH?.trim() || '/ildan/'
+  const basePath = configuredBasePath === '/'
+    ? '/'
+    : `/${configuredBasePath.split('/').filter(Boolean).join('/')}/`
 
   return {
     envDir: envDirectory,
-    base: GITHUB_PAGES_BASE,
+    envPrefix: ['VITE_', 'API_PUBLIC_URL'],
+    base: basePath,
     build: {
       outDir: 'docs',
       sourcemap: emitSourcemaps ? 'inline' : false,

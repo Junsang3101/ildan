@@ -17,9 +17,25 @@ cd E:\git_repo\ildan\server
 
 Spring은 `server/src/main/resources/application.properties`에서 저장소 루트 `.env`를 읽고, Vite도 저장소 루트를 환경변수 디렉터리로 사용합니다. `.env`는 Git에서 제외되며, 공유할 설정 형식은 루트 `.env.example`에 기록합니다. Windows 환경변수는 `.env` 값보다 우선합니다. 현재 앱은 JPA `ddl-auto=update`를 사용해 엔티티 변경을 기존 DB에 반영합니다.
 
+## GitHub Pages 및 Cloudflare Tunnel 배포
+
+로컬 개발 시 웹은 `http://localhost:8443`, API는 `http://localhost:8080`에서 동작합니다. 공개 배포에서는 GitHub Pages가 프론트엔드를 HTTPS 주소로 제공하고, Cloudflare Tunnel이 백엔드 포트 `8080`을 공개 HTTPS 주소로 연결합니다. 주소/포트를 `VITE_API_BASE_URL` 같은 소스 코드 값에 직접 고정하지 않고 루트 `.env`와 GitHub Actions 저장소 변수로 설정합니다.
+
+GitHub Pages 배포 워크플로는 `server-branch_1` 브랜치의 push 또는 수동 실행으로 `web-final`을 빌드합니다. 저장소 **Settings → Pages → Build and deployment → Source**를 `GitHub Actions`로 설정하고, **Settings → Secrets and variables → Actions → Variables**에 다음 저장소 변수를 등록하세요.
+
+| Variable | Example | Purpose |
+|---|---|---|
+| `API_PUBLIC_URL` | `https://your-api.trycloudflare.com` | 공개 백엔드 주소. 프론트 API 요청과 Google OAuth 콜백 주소에 사용 |
+| `VITE_WEB_BASE_PATH` | `/ildan/` | 기본 GitHub Pages 프로젝트 사이트 경로. Pages 커스텀 도메인을 쓰면 `/` |
+| `VITE_KAKAO_MAP_APP_KEY` | Kakao JavaScript key | 카카오 지도 로딩 |
+
+백엔드 실행 환경(로컬 루트 `.env` 또는 서버의 환경 변수)에는 `API_PUBLIC_URL`, `FRONTEND_URL`, `FRONTEND_ORIGINS`, Google OAuth 자격 증명을 설정합니다. 기본 GitHub Pages 주소를 쓰면 예시는 `API_PUBLIC_URL=https://your-api.trycloudflare.com`, `FRONTEND_URL=https://junsang3101.github.io/ildan/`, `FRONTEND_ORIGINS=https://junsang3101.github.io`입니다. `FRONTEND_ORIGINS`는 경로를 제외한 origin 목록이며 여러 origin은 쉼표로 구분합니다. OAuth 클라이언트의 승인된 리디렉션 URI에는 `https://your-api.trycloudflare.com/login/oauth2/code/google`을 등록해야 합니다. `GOOGLE_CLIENT_SECRET`은 서버 비밀 환경 변수에만 보관하고 GitHub Pages 변수나 프론트엔드 빌드에 넣지 마세요.
+
+현재 `trycloudflare.com` 임시 URL은 터널을 다시 만들면 바뀔 수 있습니다. 주소가 바뀔 때마다 서버의 `API_PUBLIC_URL`, Pages의 저장소 변수 `API_PUBLIC_URL`, Google OAuth 승인 리디렉션 URI를 함께 갱신하고 Pages를 다시 배포해야 합니다. 주소 변경을 피하려면 고정 hostname을 쓰는 Named Tunnel을 사용하세요. 세션 쿠키 기본값은 로컬 개발용 `SESSION_COOKIE_SECURE=false`, `SESSION_COOKIE_SAME_SITE=lax`입니다. HTTPS 배포에서는 `SESSION_COOKIE_SECURE=true`로 설정하세요. 프론트와 API가 서로 다른 사이트(GitHub Pages와 Cloudflare 임시 도메인 등)라면 `SESSION_COOKIE_SAME_SITE=none`도 필요할 수 있지만, 브라우저의 서드파티 쿠키 차단 정책에 따라 세션이 제한될 수 있습니다. 안정적인 로그인에는 프론트/API를 같은 사이트의 도메인으로 제공하거나 같은 사이트 프록시를 구성하는 편이 좋습니다.
+
 Google OAuth 로그인을 설정하면 `users` 테이블에 Google 고유 식별자와 이메일이 저장되고, 로그인 사용자가 생성하거나 가입한 그룹은 해당 계정에 연결됩니다. 기존 게스트 그룹은 계정에 자동 연결하지 않습니다. Google 계정이 포함된 그룹은 10분 비활성 자동 정리에서 제외하며, 그룹 삭제 API는 그룹장만 사용할 수 있고 계정 레코드는 보존합니다. 게스트 기능은 계속 사용할 수 있으며, Google 계정 요청은 세션 사용자로 처리하고 변경 요청은 CSRF 토큰으로 보호합니다.
 
-Google 로그인을 설정하려면 Google Cloud Console에서 웹 OAuth 클라이언트를 만들고 루트 `.env`에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정하세요. 승인된 리디렉션 URI에는 `http://localhost:8080/login/oauth2/code/google`을 등록해야 합니다. Google OAuth 동의 화면이 테스트 상태라면 로그인할 Google 계정도 테스트 사용자로 추가하세요. 설정 후 백엔드와 프론트엔드를 재시작하면 홈 화면의 Google 로그인 버튼이 활성화됩니다. 로그인 상태는 `/api/v1/auth/me`, 설정 상태는 `/api/v1/auth/config`에서 확인할 수 있습니다. 이 환경에는 OAuth 클라이언트 자격 증명이 없어 실제 Google 계정 로그인을 완료할 수 없습니다.
+Google 로그인을 로컬에서 테스트하려면 승인된 리디렉션 URI에 `http://localhost:8080/login/oauth2/code/google`을 등록하세요. 공개 배포에서는 `API_PUBLIC_URL`의 HTTPS 주소에 `/login/oauth2/code/google`을 붙인 주소를 등록합니다. Google OAuth 동의 화면이 테스트 상태라면 로그인할 Google 계정도 테스트 사용자로 추가하세요. 로그인 상태는 `/api/v1/auth/me`, 설정 상태는 `/api/v1/auth/config`에서 확인할 수 있습니다.
 
 그룹 상세 화면을 보는 동안 30초마다 접속 상태를 기록하고, 마지막 활동 후 10분이 지나면 서버가 1분 간격으로 비활성 게스트 그룹과 멤버·출발지·약속 및 연결되지 않은 게스트 사용자 데이터를 정리합니다. 기존 방은 마지막 활동 기록이 없으면 생성 시각을 기준으로 정리합니다.
 

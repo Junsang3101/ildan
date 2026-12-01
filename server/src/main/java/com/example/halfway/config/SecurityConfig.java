@@ -21,16 +21,20 @@ public class SecurityConfig {
 	@Bean
 	ClientRegistrationRepository clientRegistrationRepository(
 		@Value("${app.google.client-id:}") String configuredClientId,
-		@Value("${app.google.client-secret:}") String configuredClientSecret
+		@Value("${app.google.client-secret:}") String configuredClientSecret,
+		@Value("${app.public-api-url:}") String publicApiUrl
 	) {
 		String clientId = configuredClientId.isBlank() ? "unconfigured-client-id" : configuredClientId;
 		String clientSecret = configuredClientSecret.isBlank()
 			? "unconfigured-client-secret"
 			: configuredClientSecret;
+		String redirectUri = publicApiUrl.isBlank()
+			? "{baseUrl}/login/oauth2/code/{registrationId}"
+			: publicApiUrl.replaceAll("/+$", "") + "/login/oauth2/code/google";
 		ClientRegistration googleRegistration = CommonOAuth2Provider.GOOGLE.getBuilder("google")
 			.clientId(clientId)
 			.clientSecret(clientSecret)
-			.redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
+			.redirectUri(redirectUri)
 			.scope("openid", "profile", "email")
 			.build();
 		return new InMemoryClientRegistrationRepository(googleRegistration);
@@ -40,12 +44,18 @@ public class SecurityConfig {
 	SecurityFilterChain securityFilterChain(
 		HttpSecurity http,
 		GoogleAccountService googleAccountService,
-		@Value("${app.frontend-url:http://localhost:8443}") String frontendUrl
+		@Value("${app.frontend-url:http://localhost:8443}") String frontendUrl,
+		@Value("${server.servlet.session.cookie.same-site:lax}") String cookieSameSite,
+		@Value("${server.servlet.session.cookie.secure:false}") boolean cookieSecure
 	) throws Exception {
+		CookieCsrfTokenRepository csrfTokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+		csrfTokenRepository.setCookieCustomizer(cookie -> cookie
+			.sameSite(cookieSameSite)
+			.secure(cookieSecure));
 		http
 			.cors(Customizer.withDefaults())
 			.csrf(csrf -> csrf
-				.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
+				.csrfTokenRepository(csrfTokenRepository)
 				.csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
 			.authorizeHttpRequests(authorize -> authorize.anyRequest().permitAll())
 			.oauth2Login(oauth2 -> oauth2
