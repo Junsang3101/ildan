@@ -14,6 +14,15 @@ import type { Group } from './GroupScreen'
 
 const action = { borderRadius: 14, padding: '12px 14px', fontSize: 14, fontWeight: 700, cursor: 'pointer' } as const
 
+function darkenHexColor(color: string, amount: number) {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(color)
+  if (!match) return color
+
+  return `#${match.slice(1).map((channel) =>
+    Math.round(Number.parseInt(channel, 16) * (1 - amount)).toString(16).padStart(2, '0'),
+  ).join('')}`
+}
+
 function createMapLabel(text: string, color: string) {
   const label = document.createElement('div')
   label.style.cssText = [
@@ -650,7 +659,11 @@ export default function MapScreen({
 
     transitRoutes.forEach((memberRoute, memberIndex) => {
       const member = group.members.find((item) => item.userId === memberRoute.userId)
-      const color = member?.color ?? group.members[memberIndex]?.color ?? '#A95774'
+      const isOwnRoute = memberRoute.userId === ownMember?.userId
+      const color = darkenHexColor(
+        member?.color ?? group.members[memberIndex]?.color ?? '#A95774',
+        isOwnRoute ? 0.58 : 0.36,
+      )
       const option = memberRoute.options[0]
       option?.mapLines.forEach((line) => {
         const path = line.points.map((point) => new maps.LatLng(point.latitude, point.longitude))
@@ -658,11 +671,13 @@ export default function MapScreen({
         transitPolylinesRef.current.push(new maps.Polyline({
           map,
           path,
-          strokeWeight: line.walking ? 4 : line.approximate ? 5 : 6,
+          strokeWeight: isOwnRoute
+            ? line.walking ? 6 : line.approximate ? 8 : 9
+            : line.walking ? 5 : line.approximate ? 6 : 7,
           strokeColor: color,
-          strokeOpacity: line.walking ? 0.8 : line.approximate ? 0.7 : 0.95,
+          strokeOpacity: isOwnRoute ? 1 : line.approximate ? 0.9 : 0.96,
           strokeStyle: line.walking || line.approximate ? 'shortdash' : 'solid',
-          zIndex: 2,
+          zIndex: isOwnRoute ? 4 : 2,
         }))
       })
     })
