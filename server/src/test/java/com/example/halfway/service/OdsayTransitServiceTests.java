@@ -23,6 +23,53 @@ class OdsayTransitServiceTests {
 	}
 
 	@Test
+	void summarizesUnrecognizedOdsayErrorFieldsWithoutExposingSecrets() throws Exception {
+		JsonNode response = jsonMapper.readTree("""
+			{
+			  "error": {
+			    "errorCode": "AUTH_FAILED",
+			    "error_description": "apiKey: \\\"short-secret\\\" Bearer abc123",
+			    "requestId": "req-42"
+			  },
+			  "trace": "ignored"
+			}
+			""");
+
+		String summary = OdsayTransitService.summarizeErrorResponse(response);
+
+		assertThat(summary)
+			.contains("rootFields=[error, trace]")
+			.contains("errorType=object")
+			.contains("errorFields=[errorCode, error_description, requestId]")
+			.contains("code=AUTH_FAILED")
+			.contains("[REDACTED]")
+			.doesNotContain("short-secret", "abc123");
+	}
+
+	@Test
+	void extractsCodeAndMessageFromOdsayErrorArray() throws Exception {
+		JsonNode response = jsonMapper.readTree("""
+			{
+			  "error": [
+			    {
+			      "errorCode": "AUTH_FAILED",
+			      "errorMessage": "Invalid apiKey: hidden-value",
+			      "requestId": "req-42"
+			    }
+			  ]
+			}
+			""");
+
+		String summary = OdsayTransitService.summarizeErrorResponse(response);
+
+		assertThat(summary)
+			.contains("errorType=array")
+			.contains("errorItems=[{object, fields=[errorCode, errorMessage, requestId], code=AUTH_FAILED")
+			.contains("message=Invalid apiKey: [REDACTED]")
+			.doesNotContain("hidden-value");
+	}
+
+	@Test
 	void findsConnectedOsmRailwayGeometryBetweenTrainStations() throws Exception {
 		JsonNode osmResponse = jsonMapper.readTree("""
 			{"elements":[

@@ -63,10 +63,9 @@ public class OdsayTransitService {
 			String code = text(error, "code");
 			String message = text(error, "message");
 			String detail = code.isBlank() ? message : code + (message.isBlank() ? "" : ": " + message);
-			String diagnosticMessage = message.isBlank() && error.isValueNode() ? error.asText() : message;
 			LOGGER.log(System.Logger.Level.WARNING,
-				"ODsay route lookup returned an error response (code={0}, message={1}).",
-				code.isBlank() ? "unspecified" : code, safeErrorMessage(diagnosticMessage));
+				"ODsay route lookup returned an error response ({0}).",
+				summarizeErrorResponse(response));
 			throw new ApiException(HttpStatus.BAD_GATEWAY,
 				detail.isBlank() ? "ODsay 대중교통 경로를 조회하지 못했습니다." : "ODsay 경로 조회 실패 - " + detail);
 		}
@@ -317,11 +316,133 @@ public class OdsayTransitService {
 	private static String safeErrorMessage(String message) {
 		String sanitized = message
 			.replaceAll("[\\r\\n\\t]", " ")
-			.replaceAll("(?i)(api[-_ ]?key|token|authorization)(\\s*[:=]\\s*)[^\\s,;]+", "$1$2[REDACTED]")
+			.replaceAll("(?i)(\"?(?:api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|token|authorization|secret|password)\"?\\s*[:=]\\s*\"?)[^\"\\s,;}]+(\"?)", "$1[REDACTED]$2")
+			.replaceAll("(?i)\\bBearer\\s+[^\\s,;]+", "Bearer [REDACTED]")
 			.replaceAll("(?i)(https?://[^\\s?]+)\\?[^\\s]+", "$1?[REDACTED]")
 			.replaceAll("[?&][^\\s=&]+=[^\\s&]+", "[REDACTED]")
 			.replaceAll("\\b[A-Za-z0-9_-]{24,}\\b", "[REDACTED]");
 		return sanitized.substring(0, Math.min(sanitized.length(), 200));
+	}
+
+	static String summarizeErrorResponse(JsonNode response) {
+		JsonNode error = response.path("error");
+		String code = errorCode(error);
+		String message = errorMessage(error);
+		String errorItems = error.isArray() ? summarizeErrorItems(error) : "";
+		if (error.isArray() && !error.isEmpty()) {
+			JsonNode firstError = error.get(0);
+			if (code.isBlank()) {
+				code = errorCode(firstError);
+			}
+			if (message.isBlank()) {
+				message = errorMessage(firstError);
+			}
+			if (code.isBlank() && message.isBlank() && firstError.path("error").isObject()) {
+				code = errorCode(firstError.path("error"));
+				message = errorMessage(firstError.path("error"));
+			}
+		}
+		if (code.isBlank()) {
+			code = firstText(response, "errorCode", "error_code", "code", "status");
+		}
+		if (message.isBlank()) {
+			message = firstText(response, "message", "msg", "errorMessage", "error_message",
+				"error_description", "description", "detail");
+		}
+		return "rootFields=" + fieldNames(response)
+			+ ", errorType=" + nodeType(error)
+			+ ", errorFields=" + fieldNames(error)
+			+ (errorItems.isBlank() ? "" : ", errorItems=" + errorItems)
+			+ ", code=" + safeErrorMessage(code.isBlank() ? "unspecified" : code)
+			+ ", message=" + safeErrorMessage(message);
+	}
+
+	private static String summarizeErrorItems(JsonNode errors) {
+		List<String> summaries = new ArrayList<>();
+		String code = "";
+		String message = "";
+		int itemCount = Math.min(errors.size(), 3);
+		for (int index = 0; index < itemCount; index++) {
+			JsonNode item = errors.get(index);
+			String itemCode = errorCode(item);
+			String itemMessage = errorMessage(item);
+			if (itemCode.isBlank() && itemMessage.isBlank() && item.path("error").isObject()) {
+				itemCode = errorCode(item.path("error"));
+				itemMessage = errorMessage(item.path("error"));
+			}
+			if (code.isBlank()) {
+				code = itemCode;
+			}
+			if (message.isBlank()) {
+				message = itemMessage;
+			}
+			summaries.add("{" + nodeType(item)
+				+ ", fields=" + fieldNames(item)
+				+ ", code=" + safeErrorMessage(itemCode.isBlank() ? "unspecified" : itemCode)
+				+ ", message=" + safeErrorMessage(itemMessage) + "}");
+		}
+		if (errors.size() > itemCount) {
+			summaries.add("...");
+		}
+		return summaries.toString();
+	}
+
+	private static String errorCode(JsonNode node) {
+		return firstText(node, "code", "errorCode", "error_code", "status");
+	}
+
+	private static String errorMessage(JsonNode node) {
+		String message = firstText(node, "message", "msg", "errorMessage", "error_message",
+			"error_description", "description", "detail");
+		if (message.isBlank() && node.isValueNode()) {
+			return node.asText();
+		}
+		return message;
+	}
+
+	private static String firstText(JsonNode node, String... fields) {
+		for (String field : fields) {
+			String value = text(node, field);
+			if (!value.isBlank()) {
+				return value;
+			}
+		}
+		return "";
+	}
+
+	private static String fieldNames(JsonNode node) {
+		if (!node.isObject()) {
+			return "[]";
+		}
+		List<String> names = new ArrayList<>();
+		var fields = node.propertyNames().iterator();
+		while (fields.hasNext() && names.size() < 12) {
+			String field = fields.next().replaceAll("[^A-Za-z0-9_.-]", "_");
+			names.add(field.substring(0, Math.min(field.length(), 40)));
+		}
+		if (fields.hasNext()) {
+			names.add("...");
+		}
+		return names.toString();
+	}
+
+	private static String nodeType(JsonNode node) {
+		if (node.isMissingNode()) {
+			return "missing";
+		}
+		if (node.isNull()) {
+			return "null";
+		}
+		if (node.isObject()) {
+			return "object";
+		}
+		if (node.isArray()) {
+			return "array";
+		}
+		if (node.isValueNode()) {
+			return "value";
+		}
+		return "other";
 	}
 
 	private static List<JsonNode> elements(JsonNode node) {
