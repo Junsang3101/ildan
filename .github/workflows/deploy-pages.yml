@@ -42,6 +42,10 @@ jobs:
             echo "Set the API_PUBLIC_URL repository variable to the public backend URL."
             exit 1
           fi
+          if [ -z "$VITE_KAKAO_MAP_APP_KEY" ]; then
+            echo "Set the VITE_KAKAO_MAP_APP_KEY repository variable to the Kakao JavaScript key."
+            exit 1
+          fi
           npm run build
 
       - name: Upload Pages artifact

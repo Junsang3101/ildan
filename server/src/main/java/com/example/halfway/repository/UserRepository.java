@@ -11,6 +11,8 @@ import java.util.Optional;
 public interface UserRepository extends JpaRepository<AppUser, Long> {
 	Optional<AppUser> findByGoogleSubject(String googleSubject);
 
+	Optional<AppUser> findByGuestTokenHash(String guestTokenHash);
+
 	@Modifying
 	@Transactional
 	@Query("""

@@ -55,7 +55,8 @@ class GroupServiceTests {
 
 		groupService.setStartLocation(created.id(), created.currentUserId(),
 			new SetStartLocationRequest("홍대입구역", null, null, null));
-		List<RecommendationResponse> recommendations = groupService.recommendations(created.id());
+		List<RecommendationResponse> recommendations =
+			groupService.recommendations(created.id(), created.currentUserId());
 		assertThat(recommendations).hasSize(5);
 		assertThat(recommendations).isSortedAccordingTo(
 			java.util.Comparator.comparingDouble(RecommendationResponse::score));
@@ -69,6 +70,8 @@ class GroupServiceTests {
 		assertThat(groupService.meetings(meetingDate, created.currentUserId()))
 			.extracting(MeetingResponse::groupId)
 			.containsExactly(created.id());
+		assertThat(groupService.meetings(meetingDate, null)).isEmpty();
+		assertThat(groupService.list(null)).isEmpty();
 	}
 
 	@Test
@@ -217,7 +220,7 @@ class GroupServiceTests {
 
 		assertThat(groupService.sharedLocations(created.id(), joined.currentUserId()))
 			.containsExactly(new SharedLocationResponse(created.currentUserId(), "지민", 37.5665, 126.978));
-		assertThat(groupService.get(created.id()).members())
+		assertThat(groupService.get(created.id(), created.currentUserId()).members())
 			.filteredOn(member -> member.userId().equals(created.currentUserId()))
 			.allSatisfy(member -> assertThat(member.start()).isNull());
 
@@ -239,5 +242,19 @@ class GroupServiceTests {
 			.isInstanceOfSatisfying(
 				com.example.halfway.service.ApiException.class,
 				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+	}
+
+	@Test
+	void guestAccessTokenIsRequiredInsteadOfTrustingPublicUserIds() {
+		GroupResponse group = groupService.create(new CreateGroupRequest("게스트 인증", "지민"));
+
+		assertThat(group.guestAccessToken()).isNotBlank();
+		assertThat(googleAccountService.requireUserId(group.guestAccessToken()))
+			.isEqualTo(group.currentUserId());
+		assertThat(googleAccountService.resolveUserId(String.valueOf(group.currentUserId()))).isNull();
+		assertThatThrownBy(() -> groupService.get(group.id(), null))
+			.isInstanceOfSatisfying(
+				com.example.halfway.service.ApiException.class,
+				exception -> assertThat(exception.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
 	}
 }

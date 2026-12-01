@@ -101,7 +101,8 @@ public final class ApiDtos {
 		int maxMembers,
 		String lastPlace,
 		List<MemberResponse> members,
-		MeetingResponse meeting
+		MeetingResponse meeting,
+		String guestAccessToken
 	) {
 	}
 

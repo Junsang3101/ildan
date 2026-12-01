@@ -53,8 +53,10 @@ public class GroupController {
 	}
 
 	@GetMapping("/groups")
-	public List<GroupResponse> listGroups(@RequestParam(required = false) Long userId) {
-		return groupService.list(googleAccountService.resolveUserId(userId));
+	public List<GroupResponse> listGroups(
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
+	) {
+		return groupService.list(googleAccountService.resolveUserId(guestAccessToken));
 	}
 
 	@PostMapping("/groups")
@@ -67,9 +69,9 @@ public class GroupController {
 	@GetMapping("/groups/{groupId}")
 	public GroupResponse getGroup(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
 	) {
-		return groupService.get(groupId, googleAccountService.resolveUserId(userId));
+		return groupService.get(groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@PostMapping("/groups/join")
@@ -82,18 +84,19 @@ public class GroupController {
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void recordGroupPresence(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
 	) {
-		groupService.recordActivity(groupId, googleAccountService.requireUserId(userId));
+		groupService.recordActivity(groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@PatchMapping("/groups/{groupId}/members/me/start-location")
 	public MemberResponse setStartLocation(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId,
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken,
 		@Valid @RequestBody SetStartLocationRequest request
 	) {
-		return groupService.setStartLocation(groupId, googleAccountService.requireUserId(userId), request);
+		return groupService.setStartLocation(
+			groupId, googleAccountService.requireUserId(guestAccessToken), request);
 	}
 
 	@PutMapping("/groups/{groupId}/members/me/shared-location")
@@ -123,9 +126,10 @@ public class GroupController {
 	@GetMapping("/groups/{groupId}/recommendations")
 	public List<RecommendationResponse> getRecommendations(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
 	) {
-		return groupService.recommendations(groupId, googleAccountService.resolveUserId(userId));
+		return groupService.recommendations(
+			groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@GetMapping("/groups/{groupId}/transit-routes")
@@ -133,7 +137,7 @@ public class GroupController {
 		@PathVariable Long groupId,
 		@RequestParam double latitude,
 		@RequestParam double longitude,
-		@RequestHeader(value = "X-User-Id", required = false) Long currentUserId,
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken,
 		@RequestParam(required = false) Double startLatitude,
 		@RequestParam(required = false) Double startLongitude
 	) {
@@ -141,7 +145,7 @@ public class GroupController {
 			groupId,
 			latitude,
 			longitude,
-			googleAccountService.resolveUserId(currentUserId),
+			googleAccountService.requireUserId(guestAccessToken),
 			startLatitude,
 			startLongitude);
 	}
@@ -149,27 +153,28 @@ public class GroupController {
 	@PutMapping("/groups/{groupId}/meeting")
 	public MeetingResponse confirmMeeting(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId,
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken,
 		@Valid @RequestBody ConfirmMeetingRequest request
 	) {
-		return groupService.confirmMeeting(groupId, googleAccountService.requireUserId(userId), request);
+		return groupService.confirmMeeting(
+			groupId, googleAccountService.requireUserId(guestAccessToken), request);
 	}
 
 	@DeleteMapping("/groups/{groupId}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void deleteGroup(
 		@PathVariable Long groupId,
-		@RequestHeader(value = "X-User-Id", required = false) Long userId
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
 	) {
-		groupService.deleteGroup(groupId, googleAccountService.requireUserId(userId));
+		groupService.deleteGroup(groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@GetMapping("/meetings")
 	public List<MeetingResponse> getMeetings(
 		@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-		@RequestParam(required = false) Long userId
+		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
 	) {
-		return groupService.meetings(date, googleAccountService.resolveUserId(userId));
+		return groupService.meetings(date, googleAccountService.resolveUserId(guestAccessToken));
 	}
 
 	@GetMapping("/places")

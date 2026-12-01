@@ -669,7 +669,7 @@ export default function MapScreen({
   useEffect(() => {
     let active = true
     setRecommendations([])
-    getRecommendations(group.id)
+    getRecommendations(group.id, group.apiGuestToken)
       .then((response) => {
         if (active) setRecommendations(response.map(({ place }) => ({
           name: place.name,
@@ -681,7 +681,7 @@ export default function MapScreen({
         if (active) setApiError(error instanceof Error ? error.message : '장소 추천을 불러오지 못했습니다.')
       })
     return () => { active = false }
-  }, [group.id, group.members])
+  }, [group.apiGuestToken, group.id, group.members])
 
   useEffect(() => {
     if (!selected) {
@@ -704,7 +704,7 @@ export default function MapScreen({
     const timeoutId = window.setTimeout(() => {
       getTransitRoutes(group.id, selected.lat, selected.lng, {
         signal: controller.signal,
-        currentUserId: startCandidate || activeGpsLocation ? group.apiUserId : undefined,
+        guestAccessToken: group.apiGuestToken,
         startLocation: startCandidate ?? activeGpsLocation,
       })
         .then((response) => {
@@ -729,6 +729,7 @@ export default function MapScreen({
     activeGpsLocation?.lat,
     activeGpsLocation?.lng,
     group.apiUserId,
+    group.apiGuestToken,
     group.id,
     shareGpsLocation,
     startCandidate?.lat,

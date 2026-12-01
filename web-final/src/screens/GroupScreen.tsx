@@ -15,6 +15,7 @@ export interface Member {
 export interface Group {
   ownIndex?: number
   apiUserId?: number
+  apiGuestToken?: string
   isAuthenticated?: boolean
   inviteCode?: string
   meeting?: { place: Place; date: string }

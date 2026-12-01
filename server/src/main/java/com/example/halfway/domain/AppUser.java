@@ -12,7 +12,8 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "users", uniqueConstraints = {
-	@UniqueConstraint(name = "uk_users_google_subject", columnNames = "google_subject")
+	@UniqueConstraint(name = "uk_users_google_subject", columnNames = "google_subject"),
+	@UniqueConstraint(name = "uk_users_guest_token_hash", columnNames = "guest_token_hash")
 })
 public class AppUser {
 	@Id
@@ -29,6 +30,9 @@ public class AppUser {
 	@Column(name = "email", length = 255)
 	private String email;
 
+	@Column(name = "guest_token_hash", length = 64)
+	private String guestTokenHash;
+
 	@Column(name = "created_at", nullable = false)
 	private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -37,6 +41,11 @@ public class AppUser {
 
 	public AppUser(String nickname) {
 		this.nickname = nickname;
+	}
+
+	public AppUser(String nickname, String guestTokenHash) {
+		this.nickname = nickname;
+		this.guestTokenHash = guestTokenHash;
 	}
 
 	public AppUser(String nickname, String googleSubject, String email) {
@@ -59,6 +68,10 @@ public class AppUser {
 
 	public String getEmail() {
 		return email;
+	}
+
+	public String getGuestTokenHash() {
+		return guestTokenHash;
 	}
 
 	public boolean isGoogleAccount() {

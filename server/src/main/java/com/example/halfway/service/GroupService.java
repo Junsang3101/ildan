@@ -47,6 +47,7 @@ public class GroupService {
 	private final PlaceCatalog placeCatalog;
 	private final OdsayTransitService odsayTransitService;
 	private final LiveLocationRegistry liveLocationRegistry;
+	private final GoogleAccountService googleAccountService;
 
 	public GroupService(
 		UserRepository userRepository,
@@ -56,7 +57,8 @@ public class GroupService {
 		ConfirmedMeetingRepository meetingRepository,
 		PlaceCatalog placeCatalog,
 		OdsayTransitService odsayTransitService,
-		LiveLocationRegistry liveLocationRegistry
+		LiveLocationRegistry liveLocationRegistry,
+		GoogleAccountService googleAccountService
 	) {
 		this.userRepository = userRepository;
 		this.groupRepository = groupRepository;
@@ -66,6 +68,7 @@ public class GroupService {
 		this.placeCatalog = placeCatalog;
 		this.odsayTransitService = odsayTransitService;
 		this.liveLocationRegistry = liveLocationRegistry;
+		this.googleAccountService = googleAccountService;
 	}
 
 	@Transactional
@@ -75,27 +78,31 @@ public class GroupService {
 
 	@Transactional
 	public GroupResponse create(CreateGroupRequest request, Long accountUserId) {
-		AppUser user = accountUserId == null
-			? userRepository.saveAndFlush(new AppUser(request.nickname().trim()))
-			: userRepository.findById(accountUserId)
+		String guestAccessToken = null;
+		AppUser user;
+		if (accountUserId == null) {
+			GoogleAccountService.GuestIdentity guest = googleAccountService.createGuest(request.nickname().trim());
+			user = guest.user();
+			guestAccessToken = guest.accessToken();
+		} else {
+			user = userRepository.findById(accountUserId)
 				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "로그인 계정을 찾을 수 없습니다."));
+		}
 		String inviteCode = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
 		GroupRoom room = groupRepository.saveAndFlush(new GroupRoom(request.name().trim(), inviteCode, user.getId()));
 		memberRepository.save(new GroupMember(room.getId(), user.getId()));
-		return toResponse(room, user.getId());
+		return toResponse(room, user.getId(), guestAccessToken);
 	}
 
 	@Transactional(readOnly = true)
 	public List<GroupResponse> list(Long userId) {
-		List<GroupRoom> rooms;
 		if (userId == null) {
-			rooms = groupRepository.findAllByOrderByIdDesc();
-		} else {
-			rooms = memberRepository.findAllByUserId(userId).stream()
-				.map(member -> groupRepository.findById(member.getGroupId()).orElse(null))
-				.filter(room -> room != null)
-				.toList();
+			return List.of();
 		}
+		List<GroupRoom> rooms = memberRepository.findAllByUserId(userId).stream()
+			.map(member -> groupRepository.findById(member.getGroupId()).orElse(null))
+			.filter(room -> room != null)
+			.toList();
 		return rooms.stream().map(room -> toResponse(room, userId)).toList();
 	}
 
@@ -107,9 +114,7 @@ public class GroupService {
 	@Transactional(readOnly = true)
 	public GroupResponse get(Long groupId, Long userId) {
 		GroupRoom room = requireGroup(groupId);
-		if (userId != null) {
-			requireMember(groupId, userId);
-		}
+		requireMember(groupId, userId);
 		return toResponse(room, userId);
 	}
 
@@ -126,10 +131,16 @@ public class GroupService {
 		if (memberCount >= MAX_MEMBERS) {
 			throw new ApiException(HttpStatus.CONFLICT, "그룹에 빈 자리가 없습니다.");
 		}
-		AppUser user = accountUserId == null
-			? userRepository.saveAndFlush(new AppUser(request.nickname().trim()))
-			: userRepository.findById(accountUserId)
+		String guestAccessToken = null;
+		AppUser user;
+		if (accountUserId == null) {
+			GoogleAccountService.GuestIdentity guest = googleAccountService.createGuest(request.nickname().trim());
+			user = guest.user();
+			guestAccessToken = guest.accessToken();
+		} else {
+			user = userRepository.findById(accountUserId)
 				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "로그인 계정을 찾을 수 없습니다."));
+		}
 		if (memberRepository.findByGroupIdAndUserId(room.getId(), user.getId()).isPresent()) {
 			throw new ApiException(HttpStatus.CONFLICT, "이미 그룹 멤버입니다.");
 		}
@@ -138,7 +149,7 @@ public class GroupService {
 			request.startPlaceId(), request.startName(), request.startLatitude(), request.startLongitude());
 		locationRepository.save(new StartingLocation(member.getId(), start.name(), start.latitude(), start.longitude()));
 		room.recordActivity();
-		return toResponse(room, user.getId());
+		return toResponse(room, user.getId(), guestAccessToken);
 	}
 
 	@Transactional
@@ -203,9 +214,7 @@ public class GroupService {
 	@Transactional(readOnly = true)
 	public List<RecommendationResponse> recommendations(Long groupId, Long userId) {
 		requireGroup(groupId);
-		if (userId != null) {
-			requireMember(groupId, userId);
-		}
+		requireMember(groupId, userId);
 		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
 		List<StartingLocation> starts = locationRepository.findAllByMemberIdIn(
 			members.stream().map(GroupMember::getId).toList());
@@ -245,9 +254,7 @@ public class GroupService {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "약속 위치 좌표가 올바르지 않습니다.");
 		}
 		requireGroup(groupId);
-		if (currentUserId != null) {
-			requireMember(groupId, currentUserId);
-		}
+		requireMember(groupId, currentUserId);
 		boolean hasStartLatitude = currentStartLatitude != null;
 		boolean hasStartLongitude = currentStartLongitude != null;
 		if (hasStartLatitude != hasStartLongitude) {
@@ -333,9 +340,7 @@ public class GroupService {
 		LocalDate requestedDate = date == null ? LocalDate.now(ZoneId.of("Asia/Seoul")) : date;
 		List<ConfirmedMeeting> meetings;
 		if (userId == null) {
-			meetings = meetingRepository.findAllByOrderByGroupId().stream()
-				.filter(meeting -> meeting.getMeetingDate().equals(requestedDate))
-				.toList();
+			return List.of();
 		} else {
 			List<Long> groupIds = memberRepository.findAllByUserId(userId).stream()
 				.map(GroupMember::getGroupId).toList();
@@ -354,6 +359,10 @@ public class GroupService {
 	}
 
 	private GroupResponse toResponse(GroupRoom room, Long currentUserId) {
+		return toResponse(room, currentUserId, null);
+	}
+
+	private GroupResponse toResponse(GroupRoom room, Long currentUserId, String guestAccessToken) {
 		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(room.getId());
 		Map<Long, StartingLocation> locations = new HashMap<>();
 		locationRepository.findAllByMemberIdIn(members.stream().map(GroupMember::getId).toList())
@@ -375,7 +384,7 @@ public class GroupService {
 		String lastPlace = meeting == null ? "" : meeting.getName();
 		return new GroupResponse(room.getId(), room.getName(), room.getInviteCode(), currentUserId,
 			members.size(), MAX_MEMBERS, lastPlace, memberResponses,
-			meeting == null ? null : toMeetingResponse(room, meeting));
+			meeting == null ? null : toMeetingResponse(room, meeting), guestAccessToken);
 	}
 
 	private MeetingResponse toMeetingResponse(GroupRoom room, ConfirmedMeeting meeting) {
@@ -386,6 +395,9 @@ public class GroupService {
 
 	private GroupMember requireMember(Long groupId, Long userId) {
 		requireGroup(groupId);
+		if (userId == null) {
+			throw new ApiException(HttpStatus.UNAUTHORIZED, "사용자 정보를 확인할 수 없습니다.");
+		}
 		return memberRepository.findByGroupIdAndUserId(groupId, userId)
 			.orElseThrow(() -> new ApiException(HttpStatus.FORBIDDEN, "그룹 멤버가 아닙니다."));
 	}

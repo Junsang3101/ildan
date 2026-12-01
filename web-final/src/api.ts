@@ -26,6 +26,7 @@ export interface ApiGroup {
   id: number
   name: string
   inviteCode: string
+  guestAccessToken?: string | null
   currentUserId: number | null
   memberCount: number
   maxMembers: number
@@ -94,8 +95,18 @@ export interface MemberTransitRoutes {
   options: TransitOption[]
 }
 
-export function getMeetings(date: string) {
-  return request<ApiMeeting[]>(`/meetings?date=${encodeURIComponent(date)}`)
+function guestTokenHeaders(guestAccessToken?: string) {
+  return guestAccessToken ? { 'X-Guest-Token': guestAccessToken } : undefined
+}
+
+export async function getMeetings(date: string, guestTokens: string[], isAuthenticated: boolean) {
+  const path = `/meetings?date=${encodeURIComponent(date)}`
+  if (isAuthenticated || guestTokens.length === 0) return request<ApiMeeting[]>(path)
+
+  const results = await Promise.all([...new Set(guestTokens)].map((guestAccessToken) =>
+    request<ApiMeeting[]>(path, { headers: guestTokenHeaders(guestAccessToken) }),
+  ))
+  return [...new Map(results.flat().map((meeting) => [meeting.groupId, meeting])).values()]
 }
 
 const API_ORIGIN = (
@@ -166,13 +177,28 @@ export async function logoutGoogle() {
   }
 }
 
-export function getGroups() {
-  return request<ApiGroup[]>('/groups')
+export async function getGroups(
+  guestTokens: Record<string, string>,
+  isAuthenticated: boolean,
+) {
+  if (isAuthenticated || Object.keys(guestTokens).length === 0) {
+    const groups = await request<ApiGroup[]>('/groups')
+    return groups.map((group) => ({ group, guestAccessToken: undefined }))
+  }
+
+  const results = await Promise.all(Object.entries(guestTokens).map(async ([, guestAccessToken]) => {
+    const groups = await request<ApiGroup[]>('/groups', {
+      headers: guestTokenHeaders(guestAccessToken),
+    })
+    return groups.map((group) => ({ group, guestAccessToken }))
+  }))
+  return [...new Map(results.flat().map((entry) => [entry.group.id, entry])).values()]
 }
 
-export function getGroup(groupId: string, userId?: number) {
-  const headers = userId === undefined ? undefined : { 'X-User-Id': String(userId) }
-  return request<ApiGroup>(`/groups/${encodeURIComponent(groupId)}`, { headers })
+export function getGroup(groupId: string, guestAccessToken?: string) {
+  return request<ApiGroup>(`/groups/${encodeURIComponent(groupId)}`, {
+    headers: guestTokenHeaders(guestAccessToken),
+  })
 }
 
 export function createGroup(name: string, nickname: string) {
@@ -195,17 +221,17 @@ export function joinGroup(inviteCode: string, nickname: string, start: Place) {
   })
 }
 
-export function recordGroupActivity(groupId: string, userId: number) {
+export function recordGroupActivity(groupId: string, guestAccessToken?: string) {
   return request<void>(`/groups/${encodeURIComponent(groupId)}/presence`, {
     method: 'POST',
-    headers: { 'X-User-Id': String(userId) },
+    headers: guestTokenHeaders(guestAccessToken),
   })
 }
 
-export function setStartLocation(groupId: string, userId: number, place: Place) {
+export function setStartLocation(groupId: string, guestAccessToken: string | undefined, place: Place) {
   return request(`/groups/${encodeURIComponent(groupId)}/members/me/start-location`, {
     method: 'PATCH',
-    headers: { 'X-User-Id': String(userId) },
+    headers: guestTokenHeaders(guestAccessToken),
     body: JSON.stringify({ name: place.name, latitude: place.lat, longitude: place.lng }),
   })
 }
@@ -230,8 +256,10 @@ export function getSharedLocations(groupId: string, signal?: AbortSignal) {
   })
 }
 
-export function getRecommendations(groupId: string) {
-  return request<ApiRecommendation[]>(`/groups/${encodeURIComponent(groupId)}/recommendations`)
+export function getRecommendations(groupId: string, guestAccessToken?: string) {
+  return request<ApiRecommendation[]>(`/groups/${encodeURIComponent(groupId)}/recommendations`, {
+    headers: guestTokenHeaders(guestAccessToken),
+  })
 }
 
 export function getTransitRoutes(
@@ -240,16 +268,15 @@ export function getTransitRoutes(
   longitude: number,
   options?: {
     signal?: AbortSignal
-    currentUserId?: number
+    guestAccessToken?: string
     startLocation?: Place
   },
 ) {
   const query = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude) })
-  const headers = new Headers()
-  if (options?.startLocation && options.currentUserId !== undefined) {
+  const headers = new Headers(guestTokenHeaders(options?.guestAccessToken))
+  if (options?.startLocation) {
     query.set('startLatitude', String(options.startLocation.lat))
     query.set('startLongitude', String(options.startLocation.lng))
-    headers.set('X-User-Id', String(options.currentUserId))
   }
   return request<MemberTransitRoutes[]>(
     `/groups/${encodeURIComponent(groupId)}/transit-routes?${query.toString()}`,
@@ -257,10 +284,15 @@ export function getTransitRoutes(
   )
 }
 
-export function confirmMeeting(groupId: string, userId: number, place: Place, date: string) {
+export function confirmMeeting(
+  groupId: string,
+  guestAccessToken: string | undefined,
+  place: Place,
+  date: string,
+) {
   return request<ApiMeeting>(`/groups/${encodeURIComponent(groupId)}/meeting`, {
     method: 'PUT',
-    headers: { 'X-User-Id': String(userId) },
+    headers: guestTokenHeaders(guestAccessToken),
     body: JSON.stringify({
       name: place.name,
       latitude: place.lat,
@@ -270,9 +302,11 @@ export function confirmMeeting(groupId: string, userId: number, place: Place, da
   })
 }
 
-export function deleteGroup(groupId: string, userId?: number) {
-  const headers = userId === undefined ? undefined : { 'X-User-Id': String(userId) }
-  return request<void>(`/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE', headers })
+export function deleteGroup(groupId: string, guestAccessToken?: string) {
+  return request<void>(`/groups/${encodeURIComponent(groupId)}`, {
+    method: 'DELETE',
+    headers: guestTokenHeaders(guestAccessToken),
+  })
 }
 
 export function searchPlaces(query: string) {

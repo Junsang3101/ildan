@@ -11,10 +11,18 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Optional;
 
 @Service
 public class GoogleAccountService {
+	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
 	private final UserRepository userRepository;
 
 	public GoogleAccountService(UserRepository userRepository) {
@@ -49,24 +57,32 @@ public class GoogleAccountService {
 			.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "로그인 계정을 찾을 수 없습니다.")));
 	}
 
+	@Transactional
+	public GuestIdentity createGuest(String nickname) {
+		byte[] randomToken = new byte[32];
+		SECURE_RANDOM.nextBytes(randomToken);
+		String accessToken = Base64.getUrlEncoder().withoutPadding().encodeToString(randomToken);
+		AppUser user = userRepository.saveAndFlush(new AppUser(nickname, hashToken(accessToken)));
+		return new GuestIdentity(user, accessToken);
+	}
+
 	@Transactional(readOnly = true)
-	public Long resolveUserId(Long guestUserId) {
+	public Long resolveUserId(String guestAccessToken) {
 		Optional<AppUser> authenticatedUser = currentUser();
 		if (authenticatedUser.isPresent()) {
 			return authenticatedUser.get().getId();
 		}
-		if (guestUserId == null) {
+		if (guestAccessToken == null || guestAccessToken.isBlank()) {
 			return null;
 		}
-		if (userRepository.findById(guestUserId).map(AppUser::isGoogleAccount).orElse(false)) {
-			throw new ApiException(HttpStatus.UNAUTHORIZED, "Google 로그인 후 이용해 주세요.");
-		}
-		return guestUserId;
+		return userRepository.findByGuestTokenHash(hashToken(guestAccessToken))
+			.map(AppUser::getId)
+			.orElse(null);
 	}
 
 	@Transactional(readOnly = true)
-	public Long requireUserId(Long guestUserId) {
-		Long userId = resolveUserId(guestUserId);
+	public Long requireUserId(String guestAccessToken) {
+		Long userId = resolveUserId(guestAccessToken);
 		if (userId == null) {
 			throw new ApiException(HttpStatus.UNAUTHORIZED, "사용자 정보를 확인할 수 없습니다.");
 		}
@@ -84,5 +100,18 @@ public class GoogleAccountService {
 			? email == null || email.isBlank() ? "Google 사용자" : email
 			: displayName.trim();
 		return value.length() <= 50 ? value : value.substring(0, 50);
+	}
+
+	private static String hashToken(String token) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256")
+				.digest(token.getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(digest);
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 is unavailable.", exception);
+		}
+	}
+
+	public record GuestIdentity(AppUser user, String accessToken) {
 	}
 }

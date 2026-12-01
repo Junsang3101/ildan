@@ -61,7 +61,7 @@ Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치�
 | `GET` | `/api/v1/auth/me` | 현재 로그인 계정 조회 (`204`는 게스트 상태) |
 | `GET` | `/api/v1/auth/csrf` | 변경 요청용 CSRF 토큰 발급 |
 | `POST` | `/api/v1/auth/logout` | 로그아웃 |
-| `GET` | `/api/v1/groups?userId={userId}` | 그룹 목록. `userId` 생략 시 모든 그룹 |
+| `GET` | `/api/v1/groups` | 현재 Google 계정 또는 `X-Guest-Token` 참가자의 그룹 목록. 인증 정보가 없으면 빈 목록 |
 | `POST` | `/api/v1/groups` | 그룹 생성 및 방장 등록 |
 | `GET` | `/api/v1/groups/{groupId}` | 그룹과 멤버 조회 |
 | `POST` | `/api/v1/groups/join` | 초대 코드로 그룹 가입 |
@@ -71,9 +71,9 @@ Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치�
 | `DELETE` | `/api/v1/groups/{groupId}/members/me/shared-location` | 현재 멤버의 GPS 위치 공유 중단 |
 | `GET` | `/api/v1/groups/{groupId}/shared-locations` | 그룹 멤버의 공유 중인 GPS 위치 조회 |
 | `GET` | `/api/v1/groups/{groupId}/recommendations` | 멤버 출발지 기반 중간 장소 상위 5곳 |
-| `GET` | `/api/v1/groups/{groupId}/transit-routes?latitude={lat}&longitude={lng}` | 멤버별 ODsay 경로 및 지도 선형. 선택적으로 `X-User-Id`, `startLatitude`, `startLongitude`를 보내면 해당 멤버의 현재 위치를 저장하지 않고 이번 경로의 출발지로만 사용 |
+| `GET` | `/api/v1/groups/{groupId}/transit-routes?latitude={lat}&longitude={lng}` | 참가자 전용 멤버별 ODsay 경로 및 지도 선형. `X-Guest-Token`과 함께 `startLatitude`, `startLongitude`를 보내면 현재 위치를 저장하지 않고 이번 경로의 출발지로만 사용 |
 | `PUT` | `/api/v1/groups/{groupId}/meeting` | 그룹 약속 장소와 날짜 확정 |
-| `GET` | `/api/v1/meetings?date=2026-11-18&userId={userId}` | 날짜별 약속 조회. `userId` 생략 시 전체 |
+| `GET` | `/api/v1/meetings?date=2026-11-18` | 현재 Google 계정 또는 `X-Guest-Token` 참가 그룹의 약속 조회 |
 | `GET` | `/api/v1/places?query=서울` | 샘플 장소 검색 |
 | `GET` | `/api/v1/healthz` | 서버 상태 확인 |
 
@@ -88,7 +88,7 @@ Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치�
 }
 ```
 
-생성 응답의 `id`, `inviteCode`, `currentUserId`를 다음 화면에서 사용합니다. 그룹 가입:
+게스트 생성 응답에는 `guestAccessToken`도 포함됩니다. 이 값은 참가 권한이므로 클라이언트가 보관하고 외부에 공유하지 않아야 합니다. `X-User-Id`는 인증 수단으로 사용하지 않습니다. 그룹 가입:
 
 ```json
 {
@@ -100,7 +100,7 @@ Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치�
 }
 ```
 
-출발지 변경은 `X-User-Id: {currentUserId}` 헤더와 다음 JSON을 보냅니다. `placeId` 대신 `name`, `latitude`, `longitude`를 보내 지도에서 직접 찍은 좌표를 지정할 수도 있습니다.
+게스트의 그룹 상세·변경 요청에는 생성/가입 응답에서 받은 `X-Guest-Token` 헤더를 보냅니다. Google 로그인 요청은 서버 세션에서 사용자를 확인합니다. 출발지 변경은 다음 JSON을 보냅니다. `placeId` 대신 `name`, `latitude`, `longitude`를 보내 지도에서 직접 찍은 좌표를 지정할 수도 있습니다.
 
 ```json
 {
@@ -122,9 +122,9 @@ Google 로그인 상태에서 지도 GPS 위치 공유를 켜면 현재 위치�
 - 장소 검색과 추천은 프런트엔드와 같은 30개 샘플 장소를 사용합니다. 추천 점수는 직선거리 평균에 멤버 간 최대·최소 거리 차이를 더합니다. 대중교통 경로와 노선 좌표는 ODsay 응답을 사용합니다.
 - 추천은 멤버가 2명 이상이고 모두 출발지를 설정한 경우에만 결과를 반환합니다.
 - 그룹 최대 인원은 6명이며, 초대 코드는 서버가 생성합니다.
-- 게스트의 `X-User-Id`는 기존 동작 호환을 위한 임시 식별자이며 인증 수단이 아닙니다. Google 계정 요청은 서버 세션 ID를 사용하고, 계정 ID를 헤더로 위조해 게스트로 처리하는 것을 거부합니다. 그룹 GPS 공유는 Google 로그인 사용자만 사용할 수 있습니다.
-- 게스트 모드의 그룹·약속 조회는 기존 동작을 유지하므로 `userId`를 생략하면 모든 그룹 데이터가 노출될 수 있습니다. 실제 배포에서는 그룹 공개 범위, 게스트 권한, HTTPS 및 OAuth 허용 도메인을 추가로 검토해야 합니다.
-- 웹 개발 서버에서 세션 쿠키와 CSRF 토큰을 사용할 수 있도록 `localhost`/`127.0.0.1` 포트 8443, 5173의 CORS에 자격 증명과 CSRF 헤더를 허용했습니다.
+- 그룹 상세·추천·노선·약속·변경 API는 참가자 권한을 확인합니다. Google 로그인 사용자는 서버 세션으로, 게스트는 서버가 발급한 임의 토큰의 SHA-256 해시로 확인하며 클라이언트가 보낸 숫자 사용자 ID는 권한 판정에 사용하지 않습니다. 토큰은 생성/가입 응답에서만 반환됩니다.
+- 인증 정보가 없는 그룹 및 약속 목록은 빈 목록을 반환합니다. 그룹 GPS 공유는 Google 로그인 사용자만 사용할 수 있으며 참가 여부도 확인합니다.
+- 웹 개발 서버에서 세션 쿠키와 CSRF 토큰을 사용할 수 있도록 `localhost`/`127.0.0.1` 포트 8443, 5173의 CORS에 자격 증명, `X-Guest-Token`, CSRF 헤더를 허용했습니다.
 
 ## Git에 올리지 말아야 할 파일
 

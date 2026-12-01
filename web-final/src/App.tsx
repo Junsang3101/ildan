@@ -23,25 +23,25 @@ import {
 
 type Tab = 'home' | 'group'
 
-const USER_IDS_KEY = 'halfway.api.userIds.v1'
+const GUEST_TOKENS_KEY = 'halfway.api.guestTokens.v1'
 const GROUP_COLORS = ['#F3AFC2', '#F4BDD0', '#F5C7D4', '#E3A0B5']
 const MEMBER_EMOJIS = ['🙂', '😊', '🤗', '😄', '😎', '🤓']
 
-function readUserIds() {
+function readGuestTokens() {
   try {
-    const stored = localStorage.getItem(USER_IDS_KEY)
-    if (!stored) return { ids: {} as Record<string, number>, failed: false }
+    const stored = localStorage.getItem(GUEST_TOKENS_KEY)
+    if (!stored) return { tokens: {} as Record<string, string>, failed: false }
     const parsed: unknown = JSON.parse(stored)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Stored user IDs are invalid')
+      throw new Error('Stored guest tokens are invalid')
     }
-    const ids = Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, number] =>
-        Number.isSafeInteger(entry[1]) && Number(entry[1]) > 0),
+    const tokens = Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] =>
+        typeof entry[1] === 'string' && entry[1].length > 0),
     )
-    return { ids, failed: false }
+    return { tokens, failed: false }
   } catch {
-    return { ids: {} as Record<string, number>, failed: true }
+    return { tokens: {} as Record<string, string>, failed: true }
   }
 }
 
@@ -49,9 +49,13 @@ function fromApiPlace(place: ApiPlace): Place {
   return { name: place.name, lat: place.latitude, lng: place.longitude }
 }
 
-function fromApiGroup(group: ApiGroup, userIds: Record<string, number>, isAuthenticated: boolean): Group {
+function fromApiGroup(
+  group: ApiGroup,
+  guestAccessToken: string | undefined,
+  isAuthenticated: boolean,
+): Group {
   const id = String(group.id)
-  const userId = group.currentUserId ?? userIds[id]
+  const userId = group.currentUserId ?? undefined
   const members = group.members.map((member, index) => ({
     userId: member.userId,
     name: member.name,
@@ -67,6 +71,7 @@ function fromApiGroup(group: ApiGroup, userIds: Record<string, number>, isAuthen
     id,
     inviteCode: group.inviteCode,
     apiUserId: userId,
+    apiGuestToken: guestAccessToken,
     isAuthenticated,
     ownIndex: ownIndex >= 0 ? ownIndex : undefined,
     name: group.name,
@@ -110,8 +115,8 @@ const NAV_ITEMS: { id: Tab; label: string; icon: (active: boolean) => JSX.Elemen
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
-  const [initialIdentity] = useState(readUserIds)
-  const [userIds, setUserIds] = useState(initialIdentity.ids)
+  const [initialGuestTokens] = useState(readGuestTokens)
+  const [guestTokens, setGuestTokens] = useState(initialGuestTokens.tokens)
   const [currentUser, setCurrentUser] = useState<ApiUser | null>(null)
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
@@ -119,12 +124,13 @@ export default function App() {
   const [groups, setGroups] = useState<Group[]>([])
   const [selectedId, setSelectedId] = useState<string>()
   const [mapOpen, setMapOpen] = useState(false)
-  const [storageError, setStorageError] = useState(initialIdentity.failed)
+  const [storageError, setStorageError] = useState(initialGuestTokens.failed)
   const [apiError, setApiError] = useState('')
   const [loadingGroups, setLoadingGroups] = useState(true)
   const selected = groups.find((group) => group.id === selectedId)
   const selectedGroupId = selected?.id
   const selectedUserId = selected?.apiUserId
+  const selectedGuestToken = selected?.apiGuestToken
 
   useEffect(() => {
     let active = true
@@ -152,11 +158,11 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (tab !== 'group' || !selectedGroupId || !selectedUserId) return
+    if (authLoading || tab !== 'group' || !selectedGroupId || !selectedUserId) return
 
     let active = true
     const sendHeartbeat = () => {
-      recordGroupActivity(selectedGroupId, selectedUserId)
+      recordGroupActivity(selectedGroupId, selectedGuestToken)
         .catch((error: unknown) => {
           if (active) setApiError(error instanceof Error ? error.message : '그룹 접속 상태를 저장하지 못했습니다.')
         })
@@ -174,24 +180,26 @@ export default function App() {
       window.clearInterval(intervalId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [selectedGroupId, selectedUserId, tab])
+  }, [selectedGroupId, selectedGuestToken, selectedUserId, tab])
 
   useEffect(() => {
     try {
-      localStorage.setItem(USER_IDS_KEY, JSON.stringify(userIds))
+      localStorage.setItem(GUEST_TOKENS_KEY, JSON.stringify(guestTokens))
     } catch {
       setStorageError(true)
     }
-  }, [userIds])
+  }, [guestTokens])
 
   useEffect(() => {
     let active = true
+    if (authLoading) return () => { active = false }
     setLoadingGroups(true)
     const refreshGroups = () => {
-      getGroups()
+      getGroups(guestTokens, Boolean(currentUser))
         .then((response) => {
           if (active) {
-            setGroups(response.map((group) => fromApiGroup(group, userIds, Boolean(currentUser))))
+            setGroups(response.map(({ group, guestAccessToken }) =>
+              fromApiGroup(group, guestAccessToken, Boolean(currentUser))))
             setApiError('')
           }
         })
@@ -209,15 +217,16 @@ export default function App() {
       active = false
       window.clearInterval(intervalId)
     }
-  }, [userIds, currentUser?.id])
+  }, [authLoading, guestTokens, currentUser?.id])
 
   async function createGroup(name: string, nickname: string) {
     const response = await createGroupRequest(name, nickname)
     if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
     const id = String(response.id)
-    const nextUserIds = currentUser ? userIds : { ...userIds, [id]: response.currentUserId }
-    if (!currentUser) setUserIds(nextUserIds)
-    const group = fromApiGroup(response, nextUserIds, Boolean(currentUser))
+    const guestAccessToken = response.guestAccessToken ?? undefined
+    if (!currentUser && !guestAccessToken) throw new Error('게스트 인증 정보를 받지 못했습니다.')
+    if (guestAccessToken) setGuestTokens((current) => ({ ...current, [id]: guestAccessToken }))
+    const group = fromApiGroup(response, guestAccessToken, Boolean(currentUser))
     setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
     setApiError('')
     return group
@@ -227,9 +236,10 @@ export default function App() {
     const response = await joinGroupRequest(inviteCode, nickname, start)
     if (!response.currentUserId) throw new Error('서버에서 사용자 정보를 받지 못했습니다.')
     const id = String(response.id)
-    const nextUserIds = currentUser ? userIds : { ...userIds, [id]: response.currentUserId }
-    if (!currentUser) setUserIds(nextUserIds)
-    const group = fromApiGroup(response, nextUserIds, Boolean(currentUser))
+    const guestAccessToken = response.guestAccessToken ?? undefined
+    if (!currentUser && !guestAccessToken) throw new Error('게스트 인증 정보를 받지 못했습니다.')
+    if (guestAccessToken) setGuestTokens((current) => ({ ...current, [id]: guestAccessToken }))
+    const group = fromApiGroup(response, guestAccessToken, Boolean(currentUser))
     setGroups((current) => [group, ...current.filter((item) => item.id !== id)])
     setApiError('')
     return group
@@ -240,10 +250,10 @@ export default function App() {
     if (!group.apiUserId || !ownMember?.start) {
       throw new Error('현재 멤버 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
     }
-    await setStartLocation(group.id, group.apiUserId, ownMember.start)
-    const response = await getGroup(group.id, group.apiUserId)
+    await setStartLocation(group.id, group.apiGuestToken, ownMember.start)
+    const response = await getGroup(group.id, group.apiGuestToken)
     setGroups((current) => current.map((item) =>
-      item.id === group.id ? fromApiGroup(response, userIds, Boolean(currentUser)) : item))
+      item.id === group.id ? fromApiGroup(response, group.apiGuestToken, Boolean(currentUser)) : item))
     setApiError('')
   }
 
@@ -255,17 +265,23 @@ export default function App() {
   async function confirmPlace(place: Place) {
     if (!selected) return
     if (!selected.apiUserId) throw new Error('현재 사용자 정보를 찾을 수 없습니다. 그룹 초대 코드로 다시 가입해 주세요.')
-    await confirmMeeting(selected.id, selected.apiUserId, place, today())
-    const response = await getGroup(selected.id, selected.apiUserId)
+    await confirmMeeting(selected.id, selected.apiGuestToken, place, today())
+    const response = await getGroup(selected.id, selected.apiGuestToken)
     setGroups((current) => current.map((item) =>
-      item.id === selected.id ? fromApiGroup(response, userIds, Boolean(currentUser)) : item))
+      item.id === selected.id
+        ? fromApiGroup(response, selected.apiGuestToken, Boolean(currentUser))
+        : item))
     setApiError('')
   }
 
   async function removeGroup(id: string) {
     const group = groups.find((item) => item.id === id)
-    await deleteGroupRequest(id, group?.apiUserId)
+    await deleteGroupRequest(id, group?.apiGuestToken)
     setGroups((current) => current.filter((group) => group.id !== id))
+    setGuestTokens((current) => {
+      const { [id]: _removed, ...remaining } = current
+      return remaining
+    })
     setSelectedId(undefined)
     setMapOpen(false)
     setApiError('')
@@ -394,6 +410,7 @@ export default function App() {
             authBusy={authBusy}
             onGoogleLogin={startGoogleLogin}
             onGoogleLogout={() => { void signOut() }}
+            guestTokens={guestTokens}
           />}
           {tab === 'group' && <>
             <div hidden={mapOpen} style={{ height: '100%' }}>

@@ -15,6 +15,7 @@ interface Props {
   authBusy: boolean
   onGoogleLogin: () => void
   onGoogleLogout: () => void
+  guestTokens: Record<string, string>
 }
 
 const FEATURE_CARDS = [
@@ -26,7 +27,7 @@ const FEATURE_CARDS = [
 
 export default function HomeScreen({
   onNavigate, groups, onOpenGroup, currentUser, authLoading, googleLoginEnabled, authBusy,
-  onGoogleLogin, onGoogleLogout,
+  onGoogleLogin, onGoogleLogout, guestTokens,
 }: Props) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -46,8 +47,9 @@ export default function HomeScreen({
   const currentDate = today(now)
   useEffect(() => {
     let active = true
+    if (authLoading) return () => { active = false }
     setMeetingError('')
-    getMeetings(currentDate)
+    getMeetings(currentDate, Object.values(guestTokens), Boolean(currentUser))
       .then((response) => {
         if (active) setMeetings(response)
       })
@@ -55,7 +57,7 @@ export default function HomeScreen({
         if (active) setMeetingError(error instanceof Error ? error.message : '오늘의 약속을 불러오지 못했습니다.')
       })
     return () => { active = false }
-  }, [currentDate])
+  }, [authLoading, currentDate, currentUser?.id, guestTokens])
   useEffect(() => {
     let active = true
     if (!search) {
