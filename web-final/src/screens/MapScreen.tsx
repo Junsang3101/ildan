@@ -26,20 +26,28 @@ function darkenHexColor(color: string, amount: number) {
 }
 
 function createRouteStopDot(name: string, transfer: boolean, color: string) {
-  const dot = document.createElement('span')
+  const dot = document.createElement('div')
   dot.title = transfer ? `환승 정류장 · ${name}` : name
   dot.setAttribute('aria-label', dot.title)
   dot.style.cssText = [
-    `width:${transfer ? 14 : 10}px`,
-    `height:${transfer ? 14 : 10}px`,
-    `background:${transfer ? '#F97316' : color}`,
-    'border:2px solid #fff',
+    `width:${transfer ? 20 : 16}px`,
+    `height:${transfer ? 20 : 16}px`,
+    'background:#fff',
     'border-radius:50%',
-    'box-shadow:0 1px 5px rgba(37,24,31,.45)',
+    'box-shadow:0 1px 6px rgba(37,24,31,.65)',
     'pointer-events:none',
-    'display:block',
+    'display:grid',
+    'place-items:center',
+  ].join(';')
+  const center = document.createElement('span')
+  center.style.cssText = [
+    `width:${transfer ? 12 : 8}px`,
+    `height:${transfer ? 12 : 8}px`,
+    `background:${transfer ? '#F97316' : color}`,
+    'border-radius:50%',
     'opacity:.4',
   ].join(';')
+  dot.append(center)
   return dot
 }
 
@@ -64,6 +72,21 @@ function fallbackRouteStops(mapLines: TransitMapLine[]): TransitStop[] {
       }
     }
   }
+  return stops
+}
+
+function mergeRouteStops(mapStops: TransitStop[], mapLines: TransitMapLine[]) {
+  const stops = mapStops.map((stop) => ({ ...stop }))
+  fallbackRouteStops(mapLines).forEach((fallback) => {
+    const existing = stops.find((stop) =>
+      stop.latitude === fallback.latitude && stop.longitude === fallback.longitude,
+    )
+    if (existing) {
+      existing.transfer ||= fallback.transfer
+    } else {
+      stops.push(fallback)
+    }
+  })
   return stops
 }
 
@@ -714,9 +737,7 @@ export default function MapScreen({
         isOwnRoute ? 0.58 : 0.36,
       )
       const option = memberRoute.options[0]
-      const stops = option?.mapStops?.length
-        ? option.mapStops
-        : fallbackRouteStops(option?.mapLines ?? [])
+      const stops = mergeRouteStops(option?.mapStops ?? [], option?.mapLines ?? [])
       option?.mapLines.forEach((line) => {
         const path = line.points.map((point) => new maps.LatLng(point.latitude, point.longitude))
         if (path.length < 2) return
