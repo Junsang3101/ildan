@@ -19,4 +19,5 @@ local.properties
 *.log
 tmp/
 dist/
+node_modules/
 web-final/docs/
