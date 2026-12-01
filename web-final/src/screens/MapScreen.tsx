@@ -672,10 +672,12 @@ export default function MapScreen({
           map,
           path,
           strokeWeight: isOwnRoute
-            ? line.walking ? 6 : line.approximate ? 8 : 9
-            : line.walking ? 5 : line.approximate ? 6 : 7,
+            ? line.walking ? 4 : line.approximate ? 5 : 6
+            : line.walking ? 3 : line.approximate ? 4 : 5,
           strokeColor: color,
-          strokeOpacity: isOwnRoute ? 1 : line.approximate ? 0.9 : 0.96,
+          strokeOpacity: isOwnRoute
+            ? line.approximate ? 0.78 : line.walking ? 0.8 : 0.86
+            : line.approximate ? 0.68 : line.walking ? 0.7 : 0.78,
           strokeStyle: line.walking || line.approximate ? 'shortdash' : 'solid',
           zIndex: isOwnRoute ? 4 : 2,
         }))

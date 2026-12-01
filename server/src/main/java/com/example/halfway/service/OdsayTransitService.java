@@ -160,11 +160,7 @@ public class OdsayTransitService {
 	static int transferCount(JsonNode path) {
 		int transitLegCount = 0;
 		for (JsonNode subPath : elements(path.path("subPath"))) {
-			int trafficType = number(subPath, "trafficType");
-			if (trafficType == 1 || trafficType == 2 || trafficType == 4
-				|| trafficType == 5 || trafficType == 6 || trafficType == 7) {
-				transitLegCount++;
-			}
+			if (isTransit(subPath)) transitLegCount++;
 		}
 		if (transitLegCount == 0) {
 			JsonNode info = path.path("info");
@@ -217,14 +213,37 @@ public class OdsayTransitService {
 			TransitCoordinateResponse start = index == 0
 				? new TransitCoordinateResponse(startLatitude, startLongitude)
 				: coordinate(subPaths.get(index - 1), "endX", "endY", 0, 0);
+			if (start == null) {
+				start = coordinate(subPath, "startX", "startY", 0, 0);
+			}
 			TransitCoordinateResponse end = index == subPaths.size() - 1
 				? new TransitCoordinateResponse(endLatitude, endLongitude)
 				: coordinate(subPaths.get(index + 1), "startX", "startY", 0, 0);
+			if (end == null) {
+				end = coordinate(subPath, "endX", "endY", 0, 0);
+			}
 			if (start != null && end != null) {
 				lines.add(new TransitMapLineResponse("도보", true, false, List.of(start, end)));
 			}
 		}
+		for (int index = 0; index < subPaths.size() - 1; index++) {
+			JsonNode current = subPaths.get(index);
+			JsonNode next = subPaths.get(index + 1);
+			if (!isTransit(current) || !isTransit(next)) continue;
+
+			TransitCoordinateResponse start = coordinate(current, "endX", "endY", 0, 0);
+			TransitCoordinateResponse end = coordinate(next, "startX", "startY", 0, 0);
+			if (start != null && end != null && !start.equals(end)) {
+				lines.add(new TransitMapLineResponse("도보", true, false, List.of(start, end)));
+			}
+		}
 		return lines;
+	}
+
+	private static boolean isTransit(JsonNode subPath) {
+		int trafficType = number(subPath, "trafficType");
+		return trafficType == 1 || trafficType == 2 || trafficType == 4
+			|| trafficType == 5 || trafficType == 6 || trafficType == 7;
 	}
 
 	private JsonNode requestOdsay(URI uri, String failureMessage) {

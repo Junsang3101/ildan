@@ -221,6 +221,41 @@ class OdsayTransitServiceTests {
 	}
 
 	@Test
+	void connectsConsecutiveTransitLegsWithDashedWalkingLine() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2,"endX":126.99,"endY":37.5},
+			  {"trafficType":1,"startX":127.0,"startY":37.51}
+			]}
+			""");
+
+		var lines = OdsayTransitService.parseMapLines(path, null, 0, 0,
+			37.4, 126.8, 37.8, 127.2);
+
+		assertThat(lines).containsExactly(new TransitMapLineResponse("도보", true, false, List.of(
+			new TransitCoordinateResponse(37.5, 126.99),
+			new TransitCoordinateResponse(37.51, 127.0))));
+	}
+
+	@Test
+	void usesWalkingSegmentCoordinatesWhenAdjacentTransitStopsAreMissing() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2},
+			  {"trafficType":3,"startX":126.99,"startY":37.5,"endX":127.0,"endY":37.51},
+			  {"trafficType":1}
+			]}
+			""");
+
+		var lines = OdsayTransitService.parseMapLines(path, null, 0, 0,
+			37.4, 126.8, 37.8, 127.2);
+
+		assertThat(lines).containsExactly(new TransitMapLineResponse("도보", true, false, List.of(
+			new TransitCoordinateResponse(37.5, 126.99),
+			new TransitCoordinateResponse(37.51, 127.0))));
+	}
+
+	@Test
 	void countsTransfersAcrossAllTransitModesAndIgnoresWalking() throws Exception {
 		JsonNode path = jsonMapper.readTree("""
 			{"subPath":[
