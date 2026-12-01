@@ -4,8 +4,14 @@ import com.example.halfway.api.ApiDtos.TransitMapLineResponse;
 import com.example.halfway.api.ApiDtos.TransitCoordinateResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,6 +50,18 @@ class OdsayTransitServiceTests {
 			.contains("code=AUTH_FAILED")
 			.contains("[REDACTED]")
 			.doesNotContain("short-secret", "abc123");
+	}
+
+	@Test
+	void strictlyEncodesOdsayApiKeyQueryParameter() {
+		String apiKey = "first+part/second==&third%";
+		URI uri = OdsayTransitService.withApiKey(
+			UriComponentsBuilder.fromUriString("https://api.odsay.com/v1/api/searchPubTransPathT"),
+			apiKey);
+
+		assertThat(uri.getRawQuery()).contains("apiKey=first%2Bpart%2Fsecond%3D%3D%26third%25");
+		assertThat(URLDecoder.decode(uri.getRawQuery().substring("apiKey=".length()),
+			StandardCharsets.UTF_8)).isEqualTo(apiKey);
 	}
 
 	@Test
@@ -166,6 +184,40 @@ class OdsayTransitServiceTests {
 		assertThat(lines.get(2).points()).containsExactly(
 			new TransitCoordinateResponse(37.51, 127.0),
 			new TransitCoordinateResponse(37.52, 127.02));
+	}
+
+	@Test
+	void connectsWalkingTransferUsingAdjacentTransitStops() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2,"endX":126.99,"endY":37.5},
+			  {"trafficType":3},
+			  {"trafficType":1,"startX":127.0,"startY":37.51}
+			]}
+			""");
+
+		var lines = OdsayTransitService.parseMapLines(path, null, 0, 0,
+			37.4, 126.8, 37.8, 127.2);
+
+		assertThat(lines).containsExactly(new TransitMapLineResponse("도보", true, false, List.of(
+			new TransitCoordinateResponse(37.5, 126.99),
+			new TransitCoordinateResponse(37.51, 127.0))));
+	}
+
+	@Test
+	void skipsTransferWalkingLineWhenAdjacentStopCoordinatesAreMissing() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2,"endX":126.99,"endY":37.5},
+			  {"trafficType":3},
+			  {"trafficType":1}
+			]}
+			""");
+
+		var lines = OdsayTransitService.parseMapLines(path, null, 0, 0,
+			37.4, 126.8, 37.8, 127.2);
+
+		assertThat(lines).isEmpty();
 	}
 
 	@Test

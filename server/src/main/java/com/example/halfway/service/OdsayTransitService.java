@@ -45,15 +45,11 @@ public class OdsayTransitService {
 			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ODSAY_API_KEY를 저장소 루트 .env에 설정해 주세요.");
 		}
 
-		URI uri = UriComponentsBuilder.fromUriString(ROUTE_API)
+		URI uri = withApiKey(UriComponentsBuilder.fromUriString(ROUTE_API)
 			.queryParam("SX", startLongitude)
 			.queryParam("SY", startLatitude)
 			.queryParam("EX", endLongitude)
-			.queryParam("EY", endLatitude)
-			.queryParam("apiKey", apiKey)
-			.encode()
-			.build()
-			.toUri();
+			.queryParam("EY", endLatitude), apiKey);
 
 		JsonNode response = requestOdsay(uri, "ODsay 대중교통 경로 조회 요청에 실패했습니다.");
 
@@ -139,12 +135,8 @@ public class OdsayTransitService {
 			if (!validMapObject) {
 				LOGGER.log(System.Logger.Level.WARNING, "ODsay returned an unsupported map object; skipping its map line.");
 			} else {
-				URI uri = UriComponentsBuilder.fromUriString(LOAD_LANE_API)
-					.queryParam("mapObject", mapObject)
-					.queryParam("apiKey", apiKey)
-					.encode()
-					.build()
-					.toUri();
+				URI uri = withApiKey(UriComponentsBuilder.fromUriString(LOAD_LANE_API)
+					.queryParam("mapObject", mapObject), apiKey);
 				try {
 					JsonNode response = requestOdsay(uri, "ODsay 노선 좌표 조회 요청에 실패했습니다.");
 					if (response.hasNonNull("result")) {
@@ -225,15 +217,9 @@ public class OdsayTransitService {
 			TransitCoordinateResponse start = index == 0
 				? new TransitCoordinateResponse(startLatitude, startLongitude)
 				: coordinate(subPaths.get(index - 1), "endX", "endY", 0, 0);
-			if (start == null) {
-				start = new TransitCoordinateResponse(startLatitude, startLongitude);
-			}
 			TransitCoordinateResponse end = index == subPaths.size() - 1
 				? new TransitCoordinateResponse(endLatitude, endLongitude)
 				: coordinate(subPaths.get(index + 1), "startX", "startY", 0, 0);
-			if (end == null) {
-				end = new TransitCoordinateResponse(endLatitude, endLongitude);
-			}
 			if (start != null && end != null) {
 				lines.add(new TransitMapLineResponse("도보", true, false, List.of(start, end)));
 			}
@@ -311,6 +297,13 @@ public class OdsayTransitService {
 	private static String text(JsonNode node, String field) {
 		JsonNode value = node.path(field);
 		return value.isValueNode() ? value.asText() : "";
+	}
+
+	static URI withApiKey(UriComponentsBuilder builder, String apiKey) {
+		return builder.queryParam("apiKey", "{apiKey}")
+			.encode()
+			.buildAndExpand(apiKey)
+			.toUri();
 	}
 
 	private static String safeErrorMessage(String message) {
