@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   clearSharedLocation,
-  getRecommendations,
   getSharedLocations,
   getTransitRoutes,
   updateSharedLocation,
@@ -45,7 +44,7 @@ function createRouteStopDot(name: string, transfer: boolean, color: string) {
     `height:${transfer ? 12 : 8}px`,
     `background:${transfer ? '#F97316' : color}`,
     'border-radius:50%',
-    'opacity:.4',
+    'opacity:.7',
   ].join(';')
   dot.append(center)
   return dot
@@ -124,7 +123,7 @@ function createGhostPin() {
   pin.setAttribute('height', '46')
   pin.setAttribute('viewBox', '0 0 40 46')
   pin.setAttribute('aria-hidden', 'true')
-  pin.style.cssText = 'opacity:.45;filter:drop-shadow(0 2px 3px #4B344066)'
+  pin.style.cssText = 'opacity:.7;filter:drop-shadow(0 2px 3px #4B344066)'
   const path = document.createElementNS(namespace, 'path')
   path.setAttribute('d', 'M20 43C16 37 5 26 5 18a15 15 0 1 1 30 0c0 8-11 19-15 25Z')
   path.setAttribute('fill', '#8A7180')
@@ -160,8 +159,6 @@ export default function MapScreen({
   const [editingStartLocation, setEditingStartLocation] = useState(false)
   const [showMemberStarts, setShowMemberStarts] = useState(true)
   const [shareGpsLocation, setShareGpsLocation] = useState(false)
-  const [index, setIndex] = useState(-1)
-  const [recommendations, setRecommendations] = useState<Place[]>([])
   const [transitRoutes, setTransitRoutes] = useState<MemberTransitRoutes[]>([])
   const [loadingTransitRoutes, setLoadingTransitRoutes] = useState(false)
   const [transitError, setTransitError] = useState('')
@@ -195,8 +192,6 @@ export default function MapScreen({
   const startModeRef = useRef(false)
   const memberMarkersRef = useRef<KakaoMarker[]>([])
   const memberLabelsRef = useRef<KakaoCustomOverlay[]>([])
-  const recommendationMarkersRef = useRef<KakaoMarker[]>([])
-  const recommendationLabelsRef = useRef<KakaoCustomOverlay[]>([])
   const fittedMapRef = useRef<unknown>(null)
   const transitPolylinesRef = useRef<KakaoPolyline[]>([])
   const transitStopOverlaysRef = useRef<KakaoCustomOverlay[]>([])
@@ -478,10 +473,6 @@ export default function MapScreen({
       sharedLocationMarkersRef.current = []
       sharedLocationLabelsRef.current.forEach((label) => label.setMap(null))
       sharedLocationLabelsRef.current = []
-      recommendationMarkersRef.current.forEach((marker) => marker.setMap(null))
-      recommendationMarkersRef.current = []
-      recommendationLabelsRef.current.forEach((label) => label.setMap(null))
-      recommendationLabelsRef.current = []
       transitPolylinesRef.current.forEach((line) => line.setMap(null))
       transitPolylinesRef.current = []
       transitStopOverlaysRef.current.forEach((stop) => stop.setMap(null))
@@ -690,39 +681,6 @@ export default function MapScreen({
   useEffect(() => {
     const map = mapRef.current
     const maps = mapsRef.current
-    if (!mapReady || !map || !maps) return
-
-    recommendationMarkersRef.current.forEach((marker) => marker.setMap(null))
-    recommendationMarkersRef.current = []
-    recommendationLabelsRef.current.forEach((label) => label.setMap(null))
-    recommendationLabelsRef.current = []
-
-    recommendations
-      .filter((place) => !selected
-        || place.name !== selected.name
-        || place.lat !== selected.lat
-        || place.lng !== selected.lng)
-      .forEach((place) => {
-        const position = new maps.LatLng(place.lat, place.lng)
-        recommendationMarkersRef.current.push(new maps.Marker({
-          map,
-          position,
-          title: `추천 장소 · ${place.name}`,
-        }))
-        const label = createMapLabel(`추천 · ${place.name}`, '#A95774')
-        recommendationLabelsRef.current.push(new maps.CustomOverlay({
-          map,
-          position,
-          content: label.element,
-          xAnchor: 0.5,
-          yAnchor: 2.4,
-        }))
-      })
-  }, [mapReady, recommendations, selected?.lat, selected?.lng, selected?.name])
-
-  useEffect(() => {
-    const map = mapRef.current
-    const maps = mapsRef.current
     transitPolylinesRef.current.forEach((line) => line.setMap(null))
     transitPolylinesRef.current = []
     transitStopOverlaysRef.current.forEach((stop) => stop.setMap(null))
@@ -748,7 +706,7 @@ export default function MapScreen({
             ? line.walking ? 4 : line.approximate ? 5 : 6
             : line.walking ? 3 : line.approximate ? 4 : 5,
           strokeColor: color,
-          strokeOpacity: isOwnRoute ? 0.4 : 0.3,
+          strokeOpacity: 0.7,
           strokeStyle: line.walking || line.approximate ? 'shortdash' : 'solid',
           zIndex: isOwnRoute ? 4 : 2,
         }))
@@ -766,23 +724,6 @@ export default function MapScreen({
       })
     })
   }, [group.members, mapReady, transitRoutes])
-
-  useEffect(() => {
-    let active = true
-    setRecommendations([])
-    getRecommendations(group.id, group.apiGuestToken)
-      .then((response) => {
-        if (active) setRecommendations(response.map(({ place }) => ({
-          name: place.name,
-          lat: place.latitude,
-          lng: place.longitude,
-        })))
-      })
-      .catch((error: unknown) => {
-        if (active) setApiError(error instanceof Error ? error.message : '장소 추천을 불러오지 못했습니다.')
-      })
-    return () => { active = false }
-  }, [group.apiGuestToken, group.id, group.members])
 
   useEffect(() => {
     if (!selected) {
@@ -1049,7 +990,7 @@ export default function MapScreen({
             {place.address && place.address !== place.name && <span className="block text-xs text-[#8A7180]">{place.address}</span>}
           </button>)}
           {!searchingPlaces && searchError && <p role="alert" className="text-[#A95774]">{searchError}</p>}
-          {!editingStartLocation && !isHost && <p className="py-1 text-xs text-[#A95774]">장소 추천과 핀 이동은 가능하며 최종 저장은 방장만 할 수 있어요.</p>}
+          {!editingStartLocation && !isHost && <p className="py-1 text-xs text-[#A95774]">핀 이동은 가능하며 최종 저장은 방장만 할 수 있어요.</p>}
         </div>}
         {apiError && <p role="alert" className="mt-2 rounded-xl bg-white p-2 text-sm text-[#A95774]">{apiError}</p>}
       </div>
@@ -1101,13 +1042,6 @@ export default function MapScreen({
           ].map((label) => <span key={label} className="rounded-xl bg-[#FFF0F5] px-3 py-2 text-xs font-bold text-[#A95774]">{label}</span>)}
         </div>
         {!editingStartLocation && <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" className="disabled:opacity-50" disabled={!canPreview || !recommendations.length} onClick={() => {
-            const next = (index + 1) % recommendations.length
-            setIndex(next)
-            preview(recommendations[next])
-          }} style={{ ...action, background: '#FFF9FB', border: '1px solid #F1D9E3', color: '#A95774' }}>
-            {index < 0 ? '장소 추천받기' : '다른 장소 추천'}
-          </button>
           <button type="button" className="disabled:opacity-50" disabled={!isHost || !candidate || savingMeeting} onClick={() => { void saveMeeting() }}
             style={{ ...action, background: 'linear-gradient(135deg, #F3AFC2, #D97A98)', color: '#4B3440' }}>
             {savingMeeting ? '저장 중...' : isHost ? '약속 위치 저장 ✓' : '방장만 위치 변경 가능'}
@@ -1136,7 +1070,6 @@ export default function MapScreen({
             </button>
           </div>
         </section>}
-        {!recommendations.length && <p role="status" className="mb-2 text-sm text-[#6D5260]">두 명 이상 참여하고 모든 멤버의 출발지가 준비되면 추천할 수 있어요.</p>}
         {selected && <div role="status" className="mb-3 rounded-xl bg-[#FFF2F6] p-3 text-sm">
           <strong>{selected.name}</strong> · {confirmed ? '선택 완료' : '후보 장소'}
         </div>}
@@ -1168,7 +1101,7 @@ export default function MapScreen({
                 <div key={`${member.userId}-${optionIndex}`} className="mt-2 border-t border-[#FFF0F5] pt-2 first:mt-0 first:border-0 first:pt-0">
                   <p className="font-semibold text-[#A95774]">
                     {option.totalMinutes}분 · 환승 {option.transferCount}회 · {option.fare.toLocaleString('ko-KR')}원
-                    <span className="ml-1 text-xs">추천 경로</span>
+                    <span className="ml-1 text-xs">경로 {optionIndex + 1}</span>
                   </p>
                   {option.mapLines.some((line) => line.approximate) && <p className="mt-1 text-[11px] text-[#8A7180]">
                     OSM 선형은 도로·철도망의 근사 연결이며 실제 운행 경로와 다를 수 있어요.

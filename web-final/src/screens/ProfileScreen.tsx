@@ -409,7 +409,7 @@ function ProfilePanel({
         {panel === 'privacy' && (
           <div>
             <div className="rounded-2xl bg-bg p-4 text-sm font-medium leading-6 text-navy-mid">
-              Half Way는 중간 지점 추천에 필요한 위치와 계정 정보만 사용합니다. 위치 정보와 공개 범위는
+              Half Way는 그룹과 약속 위치 관리에 필요한 위치 및 계정 정보만 사용합니다. 위치 정보와 공개 범위는
               언제든 변경할 수 있습니다.
             </div>
             <PrimaryButton onClick={onClose}>확인</PrimaryButton>

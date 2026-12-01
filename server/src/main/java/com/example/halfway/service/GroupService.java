@@ -8,7 +8,6 @@ import com.example.halfway.api.ApiDtos.MeetingResponse;
 import com.example.halfway.api.ApiDtos.MemberResponse;
 import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
-import com.example.halfway.api.ApiDtos.RecommendationResponse;
 import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
 import com.example.halfway.api.ApiDtos.SharedLocationResponse;
@@ -29,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -205,38 +203,6 @@ public class GroupService {
 				location.latitude(),
 				location.longitude()))
 			.toList();
-	}
-
-	@Transactional(readOnly = true)
-	public List<RecommendationResponse> recommendations(Long groupId) {
-		return recommendations(groupId, null);
-	}
-
-	@Transactional(readOnly = true)
-	public List<RecommendationResponse> recommendations(Long groupId, Long userId) {
-		requireGroup(groupId);
-		requireMember(groupId, userId);
-		List<GroupMember> members = memberRepository.findAllByGroupIdOrderById(groupId);
-		List<StartingLocation> starts = locationRepository.findAllByMemberIdIn(
-			members.stream().map(GroupMember::getId).toList());
-		if (members.size() < 2 || starts.size() != members.size()) {
-			return List.of();
-		}
-		List<RecommendationResponse> recommendations = placeCatalog.search(null).stream()
-			.map(place -> {
-				List<Double> distances = starts.stream()
-					.map(start -> distanceKm(start.getLatitude(), start.getLongitude(),
-						place.latitude(), place.longitude()))
-					.toList();
-				double mean = distances.stream().mapToDouble(Double::doubleValue).average().orElse(0);
-				double range = distances.stream().mapToDouble(Double::doubleValue).max().orElse(0)
-					- distances.stream().mapToDouble(Double::doubleValue).min().orElse(0);
-				return new RecommendationResponse(place, mean + range, distances);
-			})
-			.sorted(Comparator.comparingDouble(RecommendationResponse::score))
-			.limit(5)
-			.toList();
-		return recommendations;
 	}
 
 	public List<MemberTransitResponse> transitRoutes(Long groupId, double latitude, double longitude) {
@@ -435,14 +401,4 @@ public class GroupService {
 		return placeCatalog.custom(name, latitude, longitude);
 	}
 
-	private static double distanceKm(double lat1, double lon1, double lat2, double lon2) {
-		double lat1Rad = Math.toRadians(lat1);
-		double lat2Rad = Math.toRadians(lat2);
-		double deltaLat = Math.toRadians(lat2 - lat1);
-		double deltaLon = Math.toRadians(lon2 - lon1);
-		double a = Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2)
-			+ Math.cos(lat1Rad) * Math.cos(lat2Rad)
-			* Math.sin(deltaLon / 2) * Math.sin(deltaLon / 2);
-		return 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
-	}
 }

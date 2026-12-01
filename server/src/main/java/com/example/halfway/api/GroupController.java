@@ -8,7 +8,6 @@ import com.example.halfway.api.ApiDtos.MeetingResponse;
 import com.example.halfway.api.ApiDtos.MemberResponse;
 import com.example.halfway.api.ApiDtos.MemberTransitResponse;
 import com.example.halfway.api.ApiDtos.PlaceResponse;
-import com.example.halfway.api.ApiDtos.RecommendationResponse;
 import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
 import com.example.halfway.api.ApiDtos.SharedLocationResponse;
@@ -121,15 +120,6 @@ public class GroupController {
 		@PathVariable Long groupId
 	) {
 		return groupService.sharedLocations(groupId, googleAccountService.requireGoogleUser().getId());
-	}
-
-	@GetMapping("/groups/{groupId}/recommendations")
-	public List<RecommendationResponse> getRecommendations(
-		@PathVariable Long groupId,
-		@RequestHeader(value = "X-Guest-Token", required = false) String guestAccessToken
-	) {
-		return groupService.recommendations(
-			groupId, googleAccountService.requireUserId(guestAccessToken));
 	}
 
 	@GetMapping("/groups/{groupId}/transit-routes")

@@ -109,9 +109,6 @@ public final class ApiDtos {
 	) {
 	}
 
-	public record RecommendationResponse(PlaceResponse place, double score, List<Double> memberDistancesKm) {
-	}
-
 	public record TransitLegResponse(
 		String mode,
 		String routeName,

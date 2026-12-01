@@ -123,9 +123,6 @@ class GroupApiTests {
 				.header("X-User-Id", group.currentUserId()))
 			.andExpect(status().isUnauthorized());
 
-		mockMvc.perform(get("/api/v1/groups/{groupId}/recommendations", group.id()))
-			.andExpect(status().isUnauthorized());
-
 		mockMvc.perform(get("/api/v1/groups/{groupId}/transit-routes", group.id())
 				.param("latitude", "37.5665")
 				.param("longitude", "126.978"))

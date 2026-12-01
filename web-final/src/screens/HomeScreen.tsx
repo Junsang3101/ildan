@@ -251,7 +251,7 @@ export default function HomeScreen({
         <details style={{ marginBottom: 24, background: '#fff', borderRadius: 14, padding: '14px 16px', border: '1px solid #FFF0F5' }}>
           <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: '#4B3440' }}>개인정보 처리방침</summary>
           <p style={{ marginTop: 8, fontSize: 13, color: '#6D5260' }}>
-            Half Way는 중간 지점 추천에 필요한 위치와 계정 정보만 사용합니다. 위치 정보와 공개 범위는 언제든 변경할 수 있습니다.
+            Half Way는 그룹과 약속 위치 관리에 필요한 위치 및 계정 정보만 사용합니다. 위치 정보와 공개 범위는 언제든 변경할 수 있습니다.
           </p>
         </details>
       </div>

@@ -128,7 +128,6 @@ class SecurityApiTests {
 			Map.entry("/api/v1/groups/1/members/me/shared-location", "PUT"),
 			Map.entry("/api/v1/groups/1/members/me/shared-location", "DELETE"),
 			Map.entry("/api/v1/groups/1/shared-locations", "GET"),
-			Map.entry("/api/v1/groups/1/recommendations", "GET"),
 			Map.entry("/api/v1/groups/1/transit-routes", "GET"),
 			Map.entry("/api/v1/groups/1/meeting", "PUT"),
 			Map.entry("/api/v1/groups/1", "DELETE"),

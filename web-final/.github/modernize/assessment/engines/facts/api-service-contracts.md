@@ -1,13 +1,13 @@
 # API & Service Communication Contracts
 
-The repository now includes a Spring Boot API under `server/` for the group, place, recommendation, and meeting flows. The API uses synchronous JSON over HTTP and persists group and meeting data through JPA/MySQL.
+The repository includes a Spring Boot API under `server/` for group, place, and meeting flows. The API uses synchronous JSON over HTTP and persists group and meeting data through JPA/MySQL.
 
 ## Service Catalog
 
 | Service | Port | Category | Purpose |
 |---|---:|---|---|
 | Half Way Web | 8443 (Vite development default) | Client | Renders the home, group, and midpoint-selection experiences. |
-| Half Way API | 8080 | API Layer | Spring Boot API for groups, members, places, recommendations, and confirmed meetings. |
+| Half Way API | 8080 | API Layer | Spring Boot API for groups, members, places, and confirmed meetings. |
 
 ## API Endpoints Inventory
 
@@ -20,7 +20,6 @@ The server implements these REST endpoints:
 | Half Way API | GET | `/api/v1/groups/{groupId}` | Path: numeric `groupId` | `GroupResponse` with members and optional confirmed meeting |
 | Half Way API | POST | `/api/v1/groups/join` | JSON: `{ inviteCode, nickname, startPlaceId }` | `GroupResponse` (rejects unknown/full invite code) |
 | Half Way API | PATCH | `/api/v1/groups/{groupId}/members/me/start-location` | Header: `X-User-Id`; JSON: `{ placeId }` or `{ name, latitude, longitude }` | Updated `MemberResponse` |
-| Half Way API | GET | `/api/v1/groups/{groupId}/recommendations` | Path: numeric `groupId` | Ranked top-five recommendations and member distances |
 | Half Way API | PUT | `/api/v1/groups/{groupId}/meeting` | JSON: `{ placeId, date }` or `{ name, latitude, longitude, date }` | Confirmed `MeetingResponse` |
 | Half Way API | GET | `/api/v1/meetings` | Optional query: `date=YYYY-MM-DD`, `userId` | `MeetingResponse[]` |
 | Half Way API | GET | `/api/v1/places` | Optional query: `query` | Matching `PlaceResponse[]` |
@@ -39,7 +38,7 @@ No metrics endpoint or custom metric registrations are present.
 ## DTOs & Contracts
 
 - `CreateGroupRequest`, `JoinGroupRequest`, `SetStartLocationRequest`, and `ConfirmMeetingRequest`: validated JSON request records.
-- `GroupResponse`, `MemberResponse`, `MeetingResponse`, `PlaceResponse`, and `RecommendationResponse`: immutable Java record response types.
+- `GroupResponse`, `MemberResponse`, `MeetingResponse`, and `PlaceResponse`: immutable Java record response types.
 - The backend uses `AppUser`, `GroupRoom`, `GroupMember`, `StartingLocation`, and `ConfirmedMeeting` as persistence entities. They are service-level data, not separate gateway aggregation DTOs.
 - Place IDs currently equal the sample place names. Custom map pins are sent as a name and coordinates.
 
@@ -49,7 +48,6 @@ No OpenAPI/Swagger, GraphQL, or protobuf schema is present. Spring MVC serialize
 
 - **Synchronous:** browser-to-server REST/JSON; Spring MVC service calls synchronously persist through Spring Data JPA to MySQL. There are no queues or inter-service calls.
 - **Persistence:** users, rooms, memberships, starting locations, and confirmed meetings map to the existing MySQL schema. JPA uses `ddl-auto=update`; MySQL URL/user/password can be set with `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD`.
-- **Midpoint recommendation:** the backend uses the same fixed 30-place catalog and straight-line Haversine distances as the UI. It ranks by `mean distance + (maximum - minimum)` and returns top five plus distances. It does not provide real route, travel-time, or fare estimates.
 - **Map:** the UI remains a stylized map; backend place search uses a fixed local catalog. Custom pin coordinates can be persisted as a meeting or start point.
 - **Capacity:** joining takes a pessimistic lock on the group row before checking the six-member limit. Unknown invite codes return 404; full groups return 409.
 - **Resilience/discovery:** one API and database, with no configured retries, explicit client timeout, circuit breaker, gateway, or service discovery.
@@ -78,11 +76,6 @@ sequenceDiagram
     API->>Store: Lock group and add member
     Store-->>API: Group members and start places
     API-->>Client: 200 GroupResponse
-    Client->>API: GET /api/v1/groups/groupId/recommendations
-    API->>Store: Load member locations
-    Store-->>API: Start coordinates
-    API->>API: Rank sample places by straight-line distance
-    API-->>Client: 200 Top five recommendations
     Client->>API: PUT /api/v1/groups/groupId/meeting
     API->>Store: Save confirmed place and date
     Store-->>API: Saved meeting

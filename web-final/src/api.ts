@@ -46,12 +46,6 @@ export interface GoogleLoginConfig {
   enabled: boolean
 }
 
-export interface ApiRecommendation {
-  place: ApiPlace
-  score: number
-  memberDistancesKm: number[]
-}
-
 export interface ApiSharedLocation {
   userId: number
   memberName: string
@@ -263,12 +257,6 @@ export function clearSharedLocation(groupId: string, keepalive = false) {
 export function getSharedLocations(groupId: string, signal?: AbortSignal) {
   return request<ApiSharedLocation[]>(`/groups/${encodeURIComponent(groupId)}/shared-locations`, {
     signal,
-  })
-}
-
-export function getRecommendations(groupId: string, guestAccessToken?: string) {
-  return request<ApiRecommendation[]>(`/groups/${encodeURIComponent(groupId)}/recommendations`, {
-    headers: guestTokenHeaders(guestAccessToken),
   })
 }
 

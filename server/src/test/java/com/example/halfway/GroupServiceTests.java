@@ -5,7 +5,6 @@ import com.example.halfway.api.ApiDtos.CreateGroupRequest;
 import com.example.halfway.api.ApiDtos.GroupResponse;
 import com.example.halfway.api.ApiDtos.JoinGroupRequest;
 import com.example.halfway.api.ApiDtos.MeetingResponse;
-import com.example.halfway.api.ApiDtos.RecommendationResponse;
 import com.example.halfway.api.ApiDtos.SetSharedLocationRequest;
 import com.example.halfway.api.ApiDtos.SetStartLocationRequest;
 import com.example.halfway.api.ApiDtos.SharedLocationResponse;
@@ -45,7 +44,7 @@ class GroupServiceTests {
 	private JdbcTemplate jdbcTemplate;
 
 	@Test
-	void createsAndJoinsGroupRecommendsPlacesAndConfirmsMeeting() {
+	void createsAndJoinsGroupAndConfirmsMeeting() {
 		GroupResponse created = groupService.create(new CreateGroupRequest("대학 동기들", "지민"));
 		GroupResponse joined = groupService.join(
 			new JoinGroupRequest(created.inviteCode(), "재현", "서울역"));
@@ -55,12 +54,6 @@ class GroupServiceTests {
 
 		groupService.setStartLocation(created.id(), created.currentUserId(),
 			new SetStartLocationRequest("홍대입구역", null, null, null));
-		List<RecommendationResponse> recommendations =
-			groupService.recommendations(created.id(), created.currentUserId());
-		assertThat(recommendations).hasSize(5);
-		assertThat(recommendations).isSortedAccordingTo(
-			java.util.Comparator.comparingDouble(RecommendationResponse::score));
-
 		LocalDate meetingDate = LocalDate.of(2026, 11, 18);
 		MeetingResponse meeting = groupService.confirmMeeting(created.id(),
 			created.currentUserId(),
