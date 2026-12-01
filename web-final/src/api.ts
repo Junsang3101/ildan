@@ -258,14 +258,15 @@ export function getTransitRoutes(
 }
 
 export function confirmMeeting(groupId: string, userId: number, place: Place, date: string) {
-  const body = place.name === '핀으로 지정한 위치'
-    ? { name: place.name, latitude: place.lat, longitude: place.lng, date }
-    : { placeId: place.name, date }
-
   return request<ApiMeeting>(`/groups/${encodeURIComponent(groupId)}/meeting`, {
     method: 'PUT',
     headers: { 'X-User-Id': String(userId) },
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      name: place.name,
+      latitude: place.lat,
+      longitude: place.lng,
+      date,
+    }),
   })
 }
 

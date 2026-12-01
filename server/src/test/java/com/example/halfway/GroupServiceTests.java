@@ -163,6 +163,18 @@ class GroupServiceTests {
 	}
 
 	@Test
+	void confirmsCustomPlaceCoordinatesForKakaoSearchResults() {
+		GroupResponse group = groupService.create(new CreateGroupRequest("검색 장소 확정", "지민"));
+
+		MeetingResponse meeting = groupService.confirmMeeting(group.id(), group.currentUserId(),
+			new ConfirmMeetingRequest(null, "검색한 카페", 37.5665, 126.978, LocalDate.now()));
+
+		assertThat(meeting.place().name()).isEqualTo("검색한 카페");
+		assertThat(meeting.place().latitude()).isEqualTo(37.5665);
+		assertThat(meeting.place().longitude()).isEqualTo(126.978);
+	}
+
+	@Test
 	void rejectsInvalidTransitDestinationCoordinates() {
 		GroupResponse created = groupService.create(new CreateGroupRequest("경로 좌표 확인", "지민"));
 
