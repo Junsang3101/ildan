@@ -133,13 +133,22 @@ public final class ApiDtos {
 	) {
 	}
 
+	public record TransitStopResponse(
+		String name,
+		double latitude,
+		double longitude,
+		boolean transfer
+	) {
+	}
+
 	public record TransitOptionResponse(
 		int totalMinutes,
 		int fare,
 		int transferCount,
 		int totalWalkMeters,
 		List<TransitLegResponse> legs,
-		List<TransitMapLineResponse> mapLines
+		List<TransitMapLineResponse> mapLines,
+		List<TransitStopResponse> mapStops
 	) {
 	}
 

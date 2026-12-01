@@ -71,6 +71,7 @@ interface KakaoMaps {
     content: HTMLElement
     xAnchor?: number
     yAnchor?: number
+    zIndex?: number
   }) => KakaoCustomOverlay
   Polyline: new (options: {
     map?: KakaoMap

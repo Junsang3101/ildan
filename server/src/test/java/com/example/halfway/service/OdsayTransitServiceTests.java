@@ -2,6 +2,7 @@ package com.example.halfway.service;
 
 import com.example.halfway.api.ApiDtos.TransitMapLineResponse;
 import com.example.halfway.api.ApiDtos.TransitCoordinateResponse;
+import com.example.halfway.api.ApiDtos.TransitStopResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -187,6 +188,14 @@ class OdsayTransitServiceTests {
 	}
 
 	@Test
+	void splitsCombinedTransferMapObjectsIntoIndividualLaneRequests() {
+		assertThat(OdsayTransitService.toLaneMapObjects("1071:1:24:34@1072:2:26:37"))
+			.containsExactly("0:0@1071:1:24:34", "0:0@1072:2:26:37");
+		assertThat(OdsayTransitService.toLaneMapObjects("127.4:36.3@1071:1:24:34"))
+			.containsExactly("127.4:36.3@1071:1:24:34");
+	}
+
+	@Test
 	void connectsWalkingTransferUsingAdjacentTransitStops() throws Exception {
 		JsonNode path = jsonMapper.readTree("""
 			{"subPath":[
@@ -218,6 +227,29 @@ class OdsayTransitServiceTests {
 			37.4, 126.8, 37.8, 127.2);
 
 		assertThat(lines).isEmpty();
+	}
+
+	@Test
+	void marksBoardingAndTransferStopsOnMap() throws Exception {
+		JsonNode path = jsonMapper.readTree("""
+			{"subPath":[
+			  {"trafficType":2,"startName":"버스 시작","startX":126.98,"startY":37.49,
+			   "endName":"환승 하차","endX":127.0,"endY":37.51,
+			   "passStopList":{"stations":[{"stationName":"중간 정류장","x":126.99,"y":37.5}]}},
+			  {"trafficType":3},
+			  {"trafficType":1,"startName":"환승 승차","startX":127.01,"startY":37.52,
+			   "endName":"지하철 끝","endX":127.03,"endY":37.54,
+			   "passStopList":{"stations":[{"stationName":"지하철 중간역","x":127.02,"y":37.53}]}}
+			]}
+			""");
+
+		assertThat(OdsayTransitService.mapStops(path)).containsExactly(
+			new TransitStopResponse("버스 시작", 37.49, 126.98, false),
+			new TransitStopResponse("중간 정류장", 37.5, 126.99, false),
+			new TransitStopResponse("환승 하차", 37.51, 127.0, true),
+			new TransitStopResponse("환승 승차", 37.52, 127.01, true),
+			new TransitStopResponse("지하철 중간역", 37.53, 127.02, false),
+			new TransitStopResponse("지하철 끝", 37.54, 127.03, false));
 	}
 
 	@Test

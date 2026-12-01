@@ -7,6 +7,8 @@ import {
   updateSharedLocation,
   type ApiSharedLocation,
   type MemberTransitRoutes,
+  type TransitMapLine,
+  type TransitStop,
 } from '../api'
 import { loadKakaoMaps, searchKakaoAddresses, searchKakaoPlaces } from '../kakaoMaps'
 import type { Place } from '../meeting'
@@ -21,6 +23,48 @@ function darkenHexColor(color: string, amount: number) {
   return `#${match.slice(1).map((channel) =>
     Math.round(Number.parseInt(channel, 16) * (1 - amount)).toString(16).padStart(2, '0'),
   ).join('')}`
+}
+
+function createRouteStopDot(name: string, transfer: boolean, color: string) {
+  const dot = document.createElement('span')
+  dot.title = transfer ? `환승 정류장 · ${name}` : name
+  dot.setAttribute('aria-label', dot.title)
+  dot.style.cssText = [
+    `width:${transfer ? 14 : 10}px`,
+    `height:${transfer ? 14 : 10}px`,
+    `background:${transfer ? '#F97316' : color}`,
+    'border:2px solid #fff',
+    'border-radius:50%',
+    'box-shadow:0 1px 5px rgba(37,24,31,.45)',
+    'pointer-events:none',
+    'display:block',
+    'opacity:.4',
+  ].join(';')
+  return dot
+}
+
+function fallbackRouteStops(mapLines: TransitMapLine[]): TransitStop[] {
+  const stops: TransitStop[] = []
+  for (const line of mapLines) {
+    if (line.points.length < 2) continue
+    const endpoints = [line.points[0], line.points[line.points.length - 1]]
+    for (const point of endpoints) {
+      const existing = stops.find((stop) =>
+        stop.latitude === point.latitude && stop.longitude === point.longitude,
+      )
+      if (existing) {
+        existing.transfer ||= line.walking
+      } else {
+        stops.push({
+          name: '',
+          latitude: point.latitude,
+          longitude: point.longitude,
+          transfer: line.walking,
+        })
+      }
+    }
+  }
+  return stops
 }
 
 function createMapLabel(text: string, color: string) {
@@ -132,6 +176,7 @@ export default function MapScreen({
   const recommendationLabelsRef = useRef<KakaoCustomOverlay[]>([])
   const fittedMapRef = useRef<unknown>(null)
   const transitPolylinesRef = useRef<KakaoPolyline[]>([])
+  const transitStopOverlaysRef = useRef<KakaoCustomOverlay[]>([])
   const lastSelectionRef = useRef('')
   const selected = candidate ?? group.meeting?.place
   const ownMember = group.ownIndex === undefined ? undefined : group.members[group.ownIndex]
@@ -416,6 +461,8 @@ export default function MapScreen({
       recommendationLabelsRef.current = []
       transitPolylinesRef.current.forEach((line) => line.setMap(null))
       transitPolylinesRef.current = []
+      transitStopOverlaysRef.current.forEach((stop) => stop.setMap(null))
+      transitStopOverlaysRef.current = []
       ghostPinRef.current?.setMap(null)
       ghostPinRef.current = null
       meetingLabelRef.current?.setMap(null)
@@ -655,6 +702,8 @@ export default function MapScreen({
     const maps = mapsRef.current
     transitPolylinesRef.current.forEach((line) => line.setMap(null))
     transitPolylinesRef.current = []
+    transitStopOverlaysRef.current.forEach((stop) => stop.setMap(null))
+    transitStopOverlaysRef.current = []
     if (!mapReady || !map || !maps) return
 
     transitRoutes.forEach((memberRoute, memberIndex) => {
@@ -665,6 +714,9 @@ export default function MapScreen({
         isOwnRoute ? 0.58 : 0.36,
       )
       const option = memberRoute.options[0]
+      const stops = option?.mapStops?.length
+        ? option.mapStops
+        : fallbackRouteStops(option?.mapLines ?? [])
       option?.mapLines.forEach((line) => {
         const path = line.points.map((point) => new maps.LatLng(point.latitude, point.longitude))
         if (path.length < 2) return
@@ -675,11 +727,20 @@ export default function MapScreen({
             ? line.walking ? 4 : line.approximate ? 5 : 6
             : line.walking ? 3 : line.approximate ? 4 : 5,
           strokeColor: color,
-          strokeOpacity: isOwnRoute
-            ? line.approximate ? 0.78 : line.walking ? 0.8 : 0.86
-            : line.approximate ? 0.68 : line.walking ? 0.7 : 0.78,
+          strokeOpacity: isOwnRoute ? 0.4 : 0.3,
           strokeStyle: line.walking || line.approximate ? 'shortdash' : 'solid',
           zIndex: isOwnRoute ? 4 : 2,
+        }))
+      })
+      stops.forEach((stop) => {
+        const content = createRouteStopDot(stop.name, stop.transfer, color)
+        transitStopOverlaysRef.current.push(new maps.CustomOverlay({
+          map,
+          position: new maps.LatLng(stop.latitude, stop.longitude),
+          content,
+          xAnchor: 0.5,
+          yAnchor: 0.5,
+          zIndex: stop.transfer ? 6 : 5,
         }))
       })
     })
@@ -986,7 +1047,9 @@ export default function MapScreen({
               : '지도를 한 번 클릭해 약속 핀을 만드세요'}
         </p>}
         {!mapError && transitRoutes.some((member) =>
-          member.options.some((option) => option.mapLines.some((line) => line.approximate)),
+          member.options.some((option) => option.mapLines.some((line) =>
+            line.approximate && ['기차', '고속버스', '시외버스'].includes(line.mode),
+          )),
         ) && <a className="absolute bottom-3 right-3 z-[1] rounded-lg bg-white/90 px-2 py-1 text-xs text-[#6D5260]"
           href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
           OSM 선형 © OpenStreetMap contributors
@@ -1087,7 +1150,7 @@ export default function MapScreen({
                     <span className="ml-1 text-xs">추천 경로</span>
                   </p>
                   {option.mapLines.some((line) => line.approximate) && <p className="mt-1 text-[11px] text-[#8A7180]">
-                    OSM 점선은 도로·철도망의 근사 연결이며 실제 운행 경로와 다를 수 있어요.
+                    OSM 선형은 도로·철도망의 근사 연결이며 실제 운행 경로와 다를 수 있어요.
                   </p>}
                   <ol className="mt-1 space-y-1 text-xs text-[#6D5260]">
                     {option.legs.map((leg, legIndex) => {

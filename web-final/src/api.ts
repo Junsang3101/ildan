@@ -80,6 +80,13 @@ export interface TransitMapLine {
   points: TransitCoordinate[]
 }
 
+export interface TransitStop {
+  name: string
+  latitude: number
+  longitude: number
+  transfer: boolean
+}
+
 export interface TransitOption {
   totalMinutes: number
   fare: number
@@ -87,6 +94,7 @@ export interface TransitOption {
   totalWalkMeters: number
   legs: TransitLeg[]
   mapLines: TransitMapLine[]
+  mapStops: TransitStop[]
 }
 
 export interface MemberTransitRoutes {

@@ -4,6 +4,7 @@ import com.example.halfway.api.ApiDtos.TransitLegResponse;
 import com.example.halfway.api.ApiDtos.TransitCoordinateResponse;
 import com.example.halfway.api.ApiDtos.TransitMapLineResponse;
 import com.example.halfway.api.ApiDtos.TransitOptionResponse;
+import com.example.halfway.api.ApiDtos.TransitStopResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -102,7 +103,8 @@ public class OdsayTransitService {
 			legs,
 			includeMapLines
 				? mapLines(path, info, startLatitude, startLongitude, endLatitude, endLongitude)
-				: List.of()
+				: List.of(),
+			includeMapLines ? mapStops(path) : List.of()
 		);
 	}
 
@@ -114,12 +116,11 @@ public class OdsayTransitService {
 		double endLatitude,
 		double endLongitude
 	) {
-		String mapObject = toLaneMapObject(text(info, "mapObj"));
-		JsonNode laneResponse = null;
-		double baseLongitude = 0;
-		double baseLatitude = 0;
-		if (!mapObject.isBlank()) {
-			String[] baseCoordinates = mapObject.split("@", 2)[0].split(":", 2);
+		List<TransitMapLineResponse> lines = new ArrayList<>();
+		for (String mapObject : toLaneMapObjects(text(info, "mapObj"))) {
+			String[] baseCoordinates = mapObject.split("@", 2)[0].split(":");
+			double baseLongitude = 0;
+			double baseLatitude = 0;
 			boolean validMapObject = false;
 			if (baseCoordinates.length == 2) {
 				try {
@@ -140,7 +141,7 @@ public class OdsayTransitService {
 				try {
 					JsonNode response = requestOdsay(uri, "ODsay 노선 좌표 조회 요청에 실패했습니다.");
 					if (response.hasNonNull("result")) {
-						laneResponse = response;
+						lines.addAll(parseLaneMapLines(response, baseLongitude, baseLatitude));
 					} else {
 						LOGGER.log(System.Logger.Level.WARNING, "ODsay returned no map line geometry; keeping the transit directions.");
 					}
@@ -150,11 +151,70 @@ public class OdsayTransitService {
 			}
 		}
 
-		List<TransitMapLineResponse> lines = new ArrayList<>(parseMapLines(
-			path, laneResponse, baseLongitude, baseLatitude,
+		lines.addAll(parseMapLines(
+			path, null, 0, 0,
 			startLatitude, startLongitude, endLatitude, endLongitude));
 		lines.addAll(osmTransitGeometryService.routeLines(path));
 		return List.copyOf(lines);
+	}
+
+	static List<TransitStopResponse> mapStops(JsonNode path) {
+		List<JsonNode> subPaths = elements(path.path("subPath"));
+		List<TransitStopResponse> stops = new ArrayList<>();
+		for (int index = 0; index < subPaths.size(); index++) {
+			JsonNode subPath = subPaths.get(index);
+			if (!isTransit(subPath)) continue;
+
+			boolean transferStart = false;
+			for (int previous = index - 1; previous >= 0; previous--) {
+				if (isTransit(subPaths.get(previous))) {
+					transferStart = true;
+					break;
+				}
+			}
+			boolean transferEnd = false;
+			for (int next = index + 1; next < subPaths.size(); next++) {
+				if (isTransit(subPaths.get(next))) {
+					transferEnd = true;
+					break;
+				}
+			}
+
+			addMapStop(stops, text(subPath, "startName"),
+				coordinate(subPath, "startX", "startY", 0, 0), transferStart);
+			JsonNode stations = subPath.path("passStopList").path("stations");
+			for (JsonNode station : elements(stations)) {
+				String name = text(station, "stationName");
+				if (name.isBlank()) name = text(station, "name");
+				addMapStop(stops, name, coordinate(station, "x", "y", 0, 0), false);
+			}
+			addMapStop(stops, text(subPath, "endName"),
+				coordinate(subPath, "endX", "endY", 0, 0), transferEnd);
+		}
+		return List.copyOf(stops);
+	}
+
+	private static void addMapStop(
+		List<TransitStopResponse> stops,
+		String name,
+		TransitCoordinateResponse coordinate,
+		boolean transfer
+	) {
+		if (coordinate == null) return;
+		for (int index = 0; index < stops.size(); index++) {
+			TransitStopResponse existing = stops.get(index);
+			if (existing.latitude() != coordinate.latitude()
+				|| existing.longitude() != coordinate.longitude()) continue;
+
+			String stopName = existing.name().isBlank() ? name : existing.name();
+			if (transfer != existing.transfer() || !stopName.equals(existing.name())) {
+				stops.set(index, new TransitStopResponse(
+					stopName, coordinate.latitude(), coordinate.longitude(), transfer || existing.transfer()));
+			}
+			return;
+		}
+		stops.add(new TransitStopResponse(
+			name, coordinate.latitude(), coordinate.longitude(), transfer));
 	}
 
 	static int transferCount(JsonNode path) {
@@ -176,6 +236,24 @@ public class OdsayTransitService {
 		return mapObject.isBlank() || mapObject.contains("@") ? mapObject : "0:0@" + mapObject;
 	}
 
+	static List<String> toLaneMapObjects(String mapObject) {
+		if (mapObject.isBlank()) return List.of();
+
+		String[] components = mapObject.split("@");
+		if (components.length > 1 && java.util.Arrays.stream(components)
+			.allMatch(OdsayTransitService::isLaneObjectComponent)) {
+			return java.util.Arrays.stream(components)
+				.map(component -> "0:0@" + component)
+				.toList();
+		}
+		return List.of(toLaneMapObject(mapObject));
+	}
+
+	private static boolean isLaneObjectComponent(String component) {
+		String[] values = component.split(":");
+		return values.length == 4 && java.util.Arrays.stream(values).allMatch(value -> value.matches("\\d+"));
+	}
+
 	static List<TransitMapLineResponse> parseMapLines(
 		JsonNode path,
 		JsonNode laneResponse,
@@ -186,25 +264,8 @@ public class OdsayTransitService {
 		double endLatitude,
 		double endLongitude
 	) {
-		List<TransitMapLineResponse> lines = new ArrayList<>();
-		if (laneResponse != null) {
-			List<JsonNode> lanes = elements(laneResponse.path("result").path("lane"));
-			for (JsonNode lane : lanes) {
-				int trafficType = number(lane, "class") == 1 ? 2 : 1;
-				String mode = trafficType == 2 ? "버스" : "지하철";
-				for (JsonNode section : elements(lane.path("section"))) {
-					List<TransitCoordinateResponse> points = new ArrayList<>();
-					for (JsonNode point : elements(section.path("graphPos"))) {
-						TransitCoordinateResponse coordinate = coordinate(
-							point, "x", "y", baseLongitude, baseLatitude);
-						if (coordinate != null) points.add(coordinate);
-					}
-					if (points.size() > 1) {
-						lines.add(new TransitMapLineResponse(mode, false, false, points));
-					}
-				}
-			}
-		}
+		List<TransitMapLineResponse> lines = new ArrayList<>(
+			parseLaneMapLines(laneResponse, baseLongitude, baseLatitude));
 
 		List<JsonNode> subPaths = elements(path.path("subPath"));
 		for (int index = 0; index < subPaths.size(); index++) {
@@ -235,6 +296,33 @@ public class OdsayTransitService {
 			TransitCoordinateResponse end = coordinate(next, "startX", "startY", 0, 0);
 			if (start != null && end != null && !start.equals(end)) {
 				lines.add(new TransitMapLineResponse("도보", true, false, List.of(start, end)));
+			}
+		}
+		return lines;
+	}
+
+	private static List<TransitMapLineResponse> parseLaneMapLines(
+		JsonNode laneResponse,
+		double baseLongitude,
+		double baseLatitude
+	) {
+		List<TransitMapLineResponse> lines = new ArrayList<>();
+		if (laneResponse != null) {
+			List<JsonNode> lanes = elements(laneResponse.path("result").path("lane"));
+			for (JsonNode lane : lanes) {
+				int trafficType = number(lane, "class") == 1 ? 2 : 1;
+				String mode = trafficType == 2 ? "버스" : "지하철";
+				for (JsonNode section : elements(lane.path("section"))) {
+					List<TransitCoordinateResponse> points = new ArrayList<>();
+					for (JsonNode point : elements(section.path("graphPos"))) {
+						TransitCoordinateResponse coordinate = coordinate(
+							point, "x", "y", baseLongitude, baseLatitude);
+						if (coordinate != null) points.add(coordinate);
+					}
+					if (points.size() > 1) {
+						lines.add(new TransitMapLineResponse(mode, false, false, points));
+					}
+				}
 			}
 		}
 		return lines;
