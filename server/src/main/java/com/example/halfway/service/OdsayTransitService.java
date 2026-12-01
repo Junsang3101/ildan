@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
 
@@ -62,6 +63,10 @@ public class OdsayTransitService {
 			String code = text(error, "code");
 			String message = text(error, "message");
 			String detail = code.isBlank() ? message : code + (message.isBlank() ? "" : ": " + message);
+			String diagnosticMessage = message.isBlank() && error.isValueNode() ? error.asText() : message;
+			LOGGER.log(System.Logger.Level.WARNING,
+				"ODsay route lookup returned an error response (code={0}, message={1}).",
+				code.isBlank() ? "unspecified" : code, safeErrorMessage(diagnosticMessage));
 			throw new ApiException(HttpStatus.BAD_GATEWAY,
 				detail.isBlank() ? "ODsay 대중교통 경로를 조회하지 못했습니다." : "ODsay 경로 조회 실패 - " + detail);
 		}
@@ -241,10 +246,21 @@ public class OdsayTransitService {
 		JsonNode response;
 		try {
 			response = restClient.get().uri(uri).retrieve().body(JsonNode.class);
+		} catch (RestClientResponseException exception) {
+			LOGGER.log(System.Logger.Level.WARNING, "{0} (ODsay HTTP status {1}).",
+				failureMessage, exception.getStatusCode().value());
+			throw new ApiException(HttpStatus.BAD_GATEWAY, failureMessage);
 		} catch (RestClientException exception) {
+			Throwable cause = exception.getMostSpecificCause();
+			String causeType = cause == null
+				? exception.getClass().getSimpleName()
+				: cause.getClass().getSimpleName();
+			LOGGER.log(System.Logger.Level.WARNING, "{0} (transport failure: {1}).",
+				failureMessage, causeType);
 			throw new ApiException(HttpStatus.BAD_GATEWAY, failureMessage);
 		}
 		if (response == null) {
+			LOGGER.log(System.Logger.Level.WARNING, "ODsay returned an empty response.");
 			throw new ApiException(HttpStatus.BAD_GATEWAY, "ODsay에서 경로 응답을 받지 못했습니다.");
 		}
 		return response;
@@ -296,6 +312,16 @@ public class OdsayTransitService {
 	private static String text(JsonNode node, String field) {
 		JsonNode value = node.path(field);
 		return value.isValueNode() ? value.asText() : "";
+	}
+
+	private static String safeErrorMessage(String message) {
+		String sanitized = message
+			.replaceAll("[\\r\\n\\t]", " ")
+			.replaceAll("(?i)(api[-_ ]?key|token|authorization)(\\s*[:=]\\s*)[^\\s,;]+", "$1$2[REDACTED]")
+			.replaceAll("(?i)(https?://[^\\s?]+)\\?[^\\s]+", "$1?[REDACTED]")
+			.replaceAll("[?&][^\\s=&]+=[^\\s&]+", "[REDACTED]")
+			.replaceAll("\\b[A-Za-z0-9_-]{24,}\\b", "[REDACTED]");
+		return sanitized.substring(0, Math.min(sanitized.length(), 200));
 	}
 
 	private static List<JsonNode> elements(JsonNode node) {
