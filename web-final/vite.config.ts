@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
   const envDirectory = path.resolve(import.meta.dirname, '..')
   const env = loadEnv(mode, envDirectory, '')
   const configuredBasePath = env.VITE_WEB_BASE_PATH?.trim() || '/ildan/'
+  const apiProxyTarget = env.API_PROXY_TARGET?.trim() || 'http://localhost:8080'
   const basePath = configuredBasePath === '/'
     ? '/'
     : `/${configuredBasePath.split('/').filter(Boolean).join('/')}/`
@@ -46,6 +47,12 @@ export default defineConfig(({ mode }) => {
         ignored: [
           '**/.figma/**',
         ],
+      },
+      proxy: {
+        '/api': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
       },
     },
     preview: {

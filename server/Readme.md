@@ -19,7 +19,7 @@ Spring은 `server/src/main/resources/application.properties`에서 저장소 루
 
 ## GitHub Pages 및 Cloudflare Tunnel 배포
 
-로컬 개발 시 웹은 `http://localhost:8443`, API는 `http://localhost:8080`에서 동작합니다. 공개 배포에서는 GitHub Pages가 프론트엔드를 HTTPS 주소로 제공하고, Cloudflare Tunnel이 백엔드 포트 `8080`을 공개 HTTPS 주소로 연결합니다. 주소/포트를 `VITE_API_BASE_URL` 같은 소스 코드 값에 직접 고정하지 않고 루트 `.env`와 GitHub Actions 저장소 변수로 설정합니다.
+로컬 개발 시 웹은 `http://localhost:8443`, API는 `http://localhost:8080`에서 동작합니다. 개발용 Vite 서버는 `/api` 요청을 API 서버로 프록시하고 프론트엔드는 같은 출처로 요청하므로, macOS Safari 등 브라우저의 서드파티 쿠키 차단으로 CSRF 쿠키가 누락되는 문제를 피합니다. 기본 프록시 대상은 `http://localhost:8080`이며, 서버 주소가 다르면 루트 `.env`의 `API_PROXY_TARGET`을 지정하세요. 개발 환경에서 `VITE_API_BASE_URL`을 설정하면 프록시 대신 해당 주소를 직접 사용합니다. 공개 배포에서는 GitHub Pages가 프론트엔드를 HTTPS 주소로 제공하고, Cloudflare Tunnel이 백엔드 포트 `8080`을 공개 HTTPS 주소로 연결합니다. 주소/포트를 소스 코드 값에 직접 고정하지 않고 루트 `.env`와 GitHub Actions 저장소 변수로 설정합니다.
 
 GitHub Pages 배포 워크플로는 `server-branch_1` 브랜치의 push 또는 수동 실행으로 `web-final`을 빌드합니다. 저장소 **Settings → Pages → Build and deployment → Source**를 `GitHub Actions`로 설정하고, **Settings → Secrets and variables → Actions → Variables**에 다음 저장소 변수를 등록하세요.
 

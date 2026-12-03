@@ -113,12 +113,13 @@ export async function getMeetings(date: string, guestTokens: string[], isAuthent
   return [...new Map(results.flat().map((meeting) => [meeting.groupId, meeting])).values()]
 }
 
-const API_ORIGIN = (
+const configuredApiOrigin = (
   import.meta.env.API_PUBLIC_URL
   || import.meta.env.VITE_API_BASE_URL
-  || 'http://localhost:8080'
-).replace(/\/$/, '')
-const API_BASE_URL = `${API_ORIGIN}/api/v1`
+  || ''
+).trim()
+const API_ORIGIN = (configuredApiOrigin || 'http://localhost:8080').replace(/\/$/, '')
+const API_BASE_URL = `${import.meta.env.DEV && !import.meta.env.VITE_API_BASE_URL ? '' : API_ORIGIN}/api/v1`
 let csrfToken: string | undefined
 let csrfTokenRequest: Promise<string> | undefined
 
